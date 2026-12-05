@@ -1,6 +1,232 @@
 #include "paper/paper_tracker.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <opencv2/imgproc.hpp>
+#include <utility>
+#include <vector>
+
 namespace drawremake {
+namespace {
+
+struct Detection {
+    Quad corners{};
+    double area_fraction = 0.0;
+    double solidity = 0.0;
+    bool rectangle_fallback = false;
+};
+
+cv::Mat makeFrameView(const FramePacket& frame) {
+    const int type = frame.format == PixelFormat::Gray8 ? CV_8UC1 : CV_8UC3;
+    return {frame.height, frame.width, type, const_cast<std::byte*>(frame.data()),
+            static_cast<std::size_t>(frame.stride_bytes)};
+}
+
+Quad normalizedPaperCorners() {
+    return {{{0.0F, 0.0F}, {1.0F, 0.0F}, {1.0F, 1.0F}, {0.0F, 1.0F}}};
+}
+
+Quad orderCorners(const std::vector<cv::Point2f>& input) {
+    cv::Point2f center(0.0F, 0.0F);
+    for (const auto& point : input) {
+        center.x += point.x / static_cast<float>(input.size());
+        center.y += point.y / static_cast<float>(input.size());
+    }
+
+    std::vector<cv::Point2f> ordered = input;
+    std::sort(ordered.begin(), ordered.end(), [center](const cv::Point2f& a, const cv::Point2f& b) {
+        const float angle_a = std::atan2(a.y - center.y, a.x - center.x);
+        const float angle_b = std::atan2(b.y - center.y, b.x - center.x);
+        return angle_a < angle_b;
+    });
+
+    std::size_t top_left_index = 0;
+    float top_left_sum = std::numeric_limits<float>::max();
+    for (std::size_t i = 0; i < ordered.size(); ++i) {
+        const float sum = ordered[i].x + ordered[i].y;
+        if (sum < top_left_sum) {
+            top_left_sum = sum;
+            top_left_index = i;
+        }
+    }
+
+    Quad result{};
+    for (std::size_t i = 0; i < result.size(); ++i) {
+        const auto& point = ordered[(top_left_index + i) % ordered.size()];
+        result[i] = {point.x, point.y};
+    }
+    return result;
+}
+
+float meanCornerDistance(const Quad& a, const Quad& b) {
+    float sum = 0.0F;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        sum += std::hypot(a[i].x - b[i].x, a[i].y - b[i].y);
+    }
+    return sum / static_cast<float>(a.size());
+}
+
+std::vector<cv::Point2f> largestContourRectangle(const std::vector<std::vector<cv::Point>>& contours,
+                                                 const double minimum_area,
+                                                 double& largest_valid_area,
+                                                 double& solidity) {
+    const std::vector<cv::Point>* largest = nullptr;
+    double largest_area = 0.0;
+    for (const auto& contour : contours) {
+        const double area = cv::contourArea(contour);
+        if (area > largest_area) {
+            largest_area = area;
+            largest = &contour;
+        }
+    }
+    if (largest == nullptr || largest_area < minimum_area) {
+        return {};
+    }
+
+    const cv::RotatedRect rectangle = cv::minAreaRect(*largest);
+    cv::Point2f rectangle_points[4];
+    rectangle.points(rectangle_points);
+
+    std::vector<cv::Point2f> points;
+    points.reserve(4);
+    for (const auto& point : rectangle_points) {
+        points.push_back(point);
+    }
+
+    std::vector<cv::Point> hull;
+    cv::convexHull(*largest, hull);
+    const double hull_area = hull.empty() ? largest_area : cv::contourArea(hull);
+    solidity = hull_area > 0.0 ? std::clamp(largest_area / hull_area, 0.0, 1.0) : 0.0;
+    largest_valid_area = largest_area;
+    return points;
+}
+
+Detection detectPaper(const FramePacket& frame, const PaperTrackerConfig& config) {
+    Detection result;
+    if (!frame.isValid()) {
+        return result;
+    }
+
+    const cv::Mat view = makeFrameView(frame);
+    cv::Mat gray;
+    if (frame.format == PixelFormat::Gray8) {
+        gray = view;
+    } else if (frame.format == PixelFormat::Bgr8) {
+        cv::cvtColor(view, gray, cv::COLOR_BGR2GRAY);
+    } else {
+        cv::cvtColor(view, gray, cv::COLOR_RGB2GRAY);
+    }
+
+    double min_intensity = 0.0;
+    double max_intensity = 0.0;
+    cv::minMaxLoc(gray, &min_intensity, &max_intensity);
+    if (max_intensity - min_intensity < 20.0) {
+        return result;
+    }
+
+    double scale = 1.0;
+    cv::Mat processing = gray;
+    if (config.detection_width > 0 && gray.cols > config.detection_width) {
+        scale = static_cast<double>(config.detection_width) / static_cast<double>(gray.cols);
+        const int resized_height = std::max(1, static_cast<int>(std::lround(static_cast<double>(gray.rows) * scale)));
+        cv::resize(gray, processing, cv::Size(config.detection_width, resized_height), 0.0, 0.0, cv::INTER_AREA);
+    }
+
+    cv::Mat blurred;
+    cv::GaussianBlur(processing, blurred, cv::Size(5, 5), 0.0);
+    cv::Mat mask;
+    cv::threshold(blurred, mask, 0.0, 255.0, cv::THRESH_BINARY + cv::THRESH_OTSU);
+
+    const cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 3));
+    cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, kernel);
+    cv::morphologyEx(mask, mask, cv::MORPH_OPEN, kernel);
+
+    std::vector<std::vector<cv::Point>> contours;
+    cv::findContours(mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+
+    const double frame_area = static_cast<double>(processing.cols) * static_cast<double>(processing.rows);
+    const double minimum_area = frame_area * static_cast<double>(config.min_area_fraction);
+
+    double best_area = 0.0;
+    double best_solidity = 0.0;
+    std::vector<cv::Point2f> best_corners;
+
+    for (const auto& contour : contours) {
+        const double area = cv::contourArea(contour);
+        if (area < minimum_area || area <= best_area) {
+            continue;
+        }
+
+        const double perimeter = cv::arcLength(contour, true);
+        if (perimeter <= 0.0) {
+            continue;
+        }
+
+        for (const double epsilon_fraction : {0.01, 0.02, 0.035, 0.05}) {
+            std::vector<cv::Point> approximated;
+            cv::approxPolyDP(contour, approximated, perimeter * epsilon_fraction, true);
+            if (approximated.size() != 4 || !cv::isContourConvex(approximated)) {
+                continue;
+            }
+
+            std::vector<cv::Point> hull;
+            cv::convexHull(contour, hull);
+            const double hull_area = hull.empty() ? area : cv::contourArea(hull);
+            const double contour_solidity = hull_area > 0.0 ? std::clamp(area / hull_area, 0.0, 1.0) : 0.0;
+
+            best_area = area;
+            best_solidity = contour_solidity;
+            best_corners.clear();
+            for (const auto& point : approximated) {
+                best_corners.emplace_back(static_cast<float>(point.x), static_cast<float>(point.y));
+            }
+            break;
+        }
+    }
+
+    bool rectangle_fallback = false;
+    if (best_corners.empty()) {
+        double fallback_area = 0.0;
+        double fallback_solidity = 0.0;
+        best_corners = largestContourRectangle(contours, minimum_area, fallback_area, fallback_solidity);
+        best_area = fallback_area;
+        best_solidity = fallback_solidity * 0.8;
+        rectangle_fallback = !best_corners.empty();
+    }
+
+    if (best_corners.size() != 4) {
+        return result;
+    }
+
+    Quad ordered = orderCorners(best_corners);
+    const double inverse_scale = 1.0 / scale;
+    for (auto& corner : ordered) {
+        corner.x = static_cast<float>(static_cast<double>(corner.x) * inverse_scale);
+        corner.y = static_cast<float>(static_cast<double>(corner.y) * inverse_scale);
+    }
+
+    result.corners = ordered;
+    result.area_fraction = best_area / frame_area;
+    result.solidity = best_solidity;
+    result.rectangle_fallback = rectangle_fallback;
+    return result;
+}
+
+float detectionConfidence(const Detection& detection) {
+    if (detection.area_fraction <= 0.0) {
+        return 0.0F;
+    }
+    const double area_score = std::clamp(detection.area_fraction / 0.45, 0.0, 1.0);
+    const double solidity_score = std::clamp((detection.solidity - 0.70) / 0.30, 0.0, 1.0);
+    double confidence = 0.30 + 0.40 * area_score + 0.25 * solidity_score + 0.05;
+    if (detection.rectangle_fallback) {
+        confidence -= 0.20;
+    }
+    return static_cast<float>(std::clamp(confidence, 0.0, 1.0));
+}
+
+}  // namespace
 
 std::string_view toString(PaperStatus status) {
     switch (status) {
@@ -20,7 +246,56 @@ PaperState PaperTracker::update(const FramePacket& frame) {
     PaperState state;
     state.sequence = frame.sequence;
     state.timestamp_ns = frame.timestamp_ns;
+
+    const Detection detection = detectPaper(frame, config_);
+    if (detection.area_fraction > 0.0) {
+        Quad corners = detection.corners;
+        if (has_previous_corners_ &&
+            meanCornerDistance(corners, previous_corners_) <= config_.max_smoothing_jump_px) {
+            const float alpha = std::clamp(config_.temporal_smoothing_alpha, 0.0F, 1.0F);
+            for (std::size_t i = 0; i < corners.size(); ++i) {
+                corners[i].x = alpha * corners[i].x + (1.0F - alpha) * previous_corners_[i].x;
+                corners[i].y = alpha * corners[i].y + (1.0F - alpha) * previous_corners_[i].y;
+            }
+        }
+
+        auto homography = Homography::fromPointCorrespondences(corners, normalizedPaperCorners());
+        if (homography.has_value()) {
+            ++consecutive_detections_;
+            missed_frames_ = 0;
+            previous_corners_ = corners;
+            previous_homography_ = homography;
+            has_previous_corners_ = true;
+
+            state.corners_image = corners;
+            state.image_to_normalized = homography;
+            state.confidence = detectionConfidence(detection);
+            state.status = consecutive_detections_ >= config_.consecutive_detections_required ? PaperStatus::Locked
+                                                                                             : PaperStatus::Detecting;
+            if (state.status == PaperStatus::Locked) {
+                state.confidence = std::min(1.0F, state.confidence + 0.05F);
+            }
+            return state;
+        }
+    }
+
+    consecutive_detections_ = 0;
+    if (has_previous_corners_ && previous_homography_.has_value() && missed_frames_ < config_.max_coast_frames) {
+        ++missed_frames_;
+        state.status = PaperStatus::Degraded;
+        state.corners_image = previous_corners_;
+        state.image_to_normalized = previous_homography_;
+        const double remaining = 1.0 - static_cast<double>(missed_frames_) /
+                                            static_cast<double>(std::max(1, config_.max_coast_frames));
+        state.confidence = static_cast<float>(0.5 * std::clamp(remaining, 0.0, 1.0));
+        return state;
+    }
+
+    has_previous_corners_ = false;
+    previous_homography_.reset();
+    missed_frames_ = 0;
     state.status = PaperStatus::Lost;
+    state.confidence = 0.0F;
     return state;
 }
 

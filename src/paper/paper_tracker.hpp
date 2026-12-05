@@ -28,15 +28,29 @@ struct PaperState {
     float confidence = 0.0F;
 };
 
+struct PaperTrackerConfig {
+    int detection_width = 480;
+    float min_area_fraction = 0.08F;
+    int consecutive_detections_required = 3;
+    int max_coast_frames = 15;
+    float temporal_smoothing_alpha = 0.35F;
+    float max_smoothing_jump_px = 30.0F;
+};
+
 class PaperTracker {
 public:
     PaperTracker() = default;
+    explicit PaperTracker(PaperTrackerConfig config) : config_(config) {}
 
     [[nodiscard]] PaperState update(const FramePacket& frame);
 
 private:
+    PaperTrackerConfig config_;
     Quad previous_corners_{};
+    std::optional<Homography> previous_homography_;
     bool has_previous_corners_ = false;
+    int consecutive_detections_ = 0;
+    int missed_frames_ = 0;
 };
 
 }  // namespace drawremake

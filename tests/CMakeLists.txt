@@ -4,6 +4,7 @@ add_executable(drawremake_unit_tests
     unit/test_frame_sources.cpp
     unit/test_homography.cpp
     unit/test_jsonl.cpp
+    unit/test_paper_tracker.cpp
     unit/test_telemetry.cpp
 )
 
