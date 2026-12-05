@@ -150,7 +150,7 @@ std::optional<FramePacket> SyntheticFrameSource::next() {
         const cv::Point2f to = paperNormalizedToImage(spec_, next_sequence_, spec_.pen_end_normalized);
         cv::line(image, from, to, cv::Scalar(28, 28, 32), 2, cv::LINE_AA);
     }
-    if (spec_.pen_enabled && !penHidden(spec_, next_sequence_)) {
+    if (spec_.pen_enabled) {
         if (spec_.ink_enabled) {
             if (contactActive(spec_, next_sequence_)) {
                 if (!has_last_ink_sequence_ || last_ink_sequence_ + 1U == next_sequence_) {
@@ -168,7 +168,9 @@ std::optional<FramePacket> SyntheticFrameSource::next() {
             }
             renderSyntheticInkTexture(image, ink_texture_, ink_texture_width_, ink_texture_height_, spec_, next_sequence_);
         }
-        drawSyntheticPen(image, spec_, next_sequence_);
+        if (!penHidden(spec_, next_sequence_)) {
+            drawSyntheticPen(image, spec_, next_sequence_);
+        }
     }
 
     const auto frame_index = static_cast<unsigned long long>(next_sequence_);

@@ -107,4 +107,46 @@ TEST(VideoFileFrameSourceTest, ReadsEncodedVideoWithDeterministicFrameTiming) {
     std::filesystem::remove(path);
 }
 
+TEST(FrameSourcesTest, SyntheticInkRemainsVisibleWhilePenIsHidden) {
+    auto darkPixelCount = [](const drawremake::FramePacket& frame) {
+        int count = 0;
+        for (int y = 0; y < frame.height; ++y) {
+            const auto* row = frame.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(frame.stride_bytes);
+            for (int x = 0; x < frame.width; ++x) {
+                const auto* bgr = row + static_cast<std::size_t>(x) * 3U;
+                if (static_cast<int>(bgr[0]) + static_cast<int>(bgr[1]) + static_cast<int>(bgr[2]) < 180) {
+                    ++count;
+                }
+            }
+        }
+        return count;
+    };
+
+    drawremake::SyntheticSceneSpec spec;
+    spec.frame_count = 7;
+    spec.pen_enabled = true;
+    spec.pen_contact_enabled = true;
+    spec.ink_enabled = true;
+    spec.pen_hidden_start_frame = 4;
+    spec.pen_hidden_end_frame = 7;
+    drawremake::SyntheticFrameSource inked(spec);
+    drawremake::FramePacket hidden_inked_frame;
+    while (const auto frame = inked.next()) {
+        if (frame->sequence == 5) {
+            hidden_inked_frame = *frame;
+        }
+    }
+
+    spec.ink_enabled = false;
+    drawremake::SyntheticFrameSource uninked(spec);
+    drawremake::FramePacket hidden_uninked_frame;
+    while (const auto frame = uninked.next()) {
+        if (frame->sequence == 5) {
+            hidden_uninked_frame = *frame;
+        }
+    }
+
+    EXPECT_GT(darkPixelCount(hidden_inked_frame), darkPixelCount(hidden_uninked_frame) + 20);
+}
+
 }  // namespace

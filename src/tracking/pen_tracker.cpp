@@ -293,6 +293,7 @@ bool acquireFromDetection(const FramePacket& frame,
                           int& template_width,
                           int& template_height,
                           Point2f& initial_tip,
+                          Point2f& initial_axis,
                           float& confidence) {
     const auto detection = detector.detect(frame, paper);
     if (!detection.has_value()) {
@@ -303,6 +304,7 @@ bool acquireFromDetection(const FramePacket& frame,
         return false;
     }
     initial_tip = detection->tip_image;
+    initial_axis = detection->axis_image;
     confidence = detection->confidence;
     return true;
 }
@@ -466,14 +468,30 @@ PenObservation PenTracker::update(const FramePacket& frame, const PaperState& pa
     }
 
     ++coast_frames_;
-    if (config_.automatic_acquisition && coast_frames_ >= std::max(1, config_.reacquire_after_coast_frames)) {
+    const int first_scan_frame = std::max(1, config_.reacquire_after_coast_frames);
+    const int scan_interval = std::max(1, config_.reacquisition_scan_interval_frames);
+    const bool scan_due = coast_frames_ >= first_scan_frame && (coast_frames_ - first_scan_frame) % scan_interval == 0;
+    if (config_.automatic_acquisition && scan_due) {
         Point2f redetected_tip;
+        Point2f redetected_axis;
         float redetected_confidence = 0.0F;
         std::vector<unsigned char> redetected_template;
         int redetected_width = 0;
         int redetected_height = 0;
         if (acquireFromDetection(frame, gray, paper, config_, detector_, redetected_template, redetected_width,
-                                 redetected_height, redetected_tip, redetected_confidence)) {
+                                 redetected_height, redetected_tip, redetected_axis, redetected_confidence)) {
+            const float speed = std::hypot(velocity_px_per_second_.x, velocity_px_per_second_.y);
+            const float occlusion_seconds = static_cast<float>(coast_frames_) / 60.0F;
+            const float allowed_jump = std::min(config_.max_reacquisition_jump_px,
+                                                42.0F + speed * occlusion_seconds + 8.0F * static_cast<float>(coast_frames_));
+            const float jump = std::min(std::hypot(redetected_tip.x - predicted.x, redetected_tip.y - predicted.y),
+                                        std::hypot(redetected_tip.x - last_tip_image_.x, redetected_tip.y - last_tip_image_.y));
+            const float axis_consistency = axis_image_.has_value() ? redetected_axis.x * axis_image_->x +
+                                                                     redetected_axis.y * axis_image_->y
+                                                                   : 1.0F;
+            if (jump > allowed_jump || axis_consistency < 0.25F) {
+                goto reacquisition_rejected;
+            }
             template_pixels_ = std::move(redetected_template);
             template_width_ = redetected_width;
             template_height_ = redetected_height;
@@ -482,8 +500,8 @@ PenObservation PenTracker::update(const FramePacket& frame, const PaperState& pa
             last_timestamp_ns_ = frame.timestamp_ns;
             coast_frames_ = 0;
             acquisition_settling_frames_ = 2;
-            axis_image_.reset();
-            axis_confidence_ = 0.0F;
+            axis_image_ = redetected_axis;
+            axis_confidence_ = 0.75F;
             updateAxisEstimate(gray, redetected_tip, config_, axis_image_, axis_confidence_);
             output_filter_.reset();
             const Point2f filtered = output_filter_.filter(redetected_tip, 1.0 / 60.0);
@@ -499,6 +517,7 @@ PenObservation PenTracker::update(const FramePacket& frame, const PaperState& pa
             return observation;
         }
     }
+reacquisition_rejected:
     if (coast_frames_ <= config_.max_coast_frames) {
         observation.status = PenTrackingState::Coasting;
         observation.tip_image = predicted;

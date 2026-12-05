@@ -47,6 +47,8 @@ struct PenTrackerConfig {
     float velocity_smoothing = 0.35F;
     int max_coast_frames = 8;
     int reacquire_after_coast_frames = 2;
+    int reacquisition_scan_interval_frames = 3;
+    float max_reacquisition_jump_px = 160.0F;
     float min_template_stddev = 4.0F;
     bool smoothing_enabled = true;
     float one_euro_min_cutoff_hz = 1.0F;
