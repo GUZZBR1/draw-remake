@@ -1,0 +1,62 @@
+#include "core/jsonl.hpp"
+
+#include <iomanip>
+#include <sstream>
+
+namespace drawremake {
+
+void JsonlWriter::writePaperState(const PaperState& state) {
+    std::ostringstream line;
+    line << std::fixed << std::setprecision(6);
+    line << "{\"type\":\"paper\",\"sequence\":" << state.sequence
+         << ",\"timestamp_ns\":" << state.timestamp_ns
+         << ",\"status\":\"" << escape(std::string(toString(state.status))) << "\""
+         << ",\"confidence\":" << static_cast<double>(state.confidence)
+         << ",\"corners_image\":[";
+    for (std::size_t i = 0; i < state.corners_image.size(); ++i) {
+        if (i != 0) {
+            line << ',';
+        }
+        line << '[' << static_cast<double>(state.corners_image[i].x) << ','
+             << static_cast<double>(state.corners_image[i].y) << ']';
+    }
+    line << "]}\n";
+    writeRawLine(line.str());
+}
+
+void JsonlWriter::writeRawLine(std::string_view line) {
+    (*output_) << line;
+    if (!line.empty() && line.back() != '\n') {
+        (*output_) << '\n';
+    }
+}
+
+std::string JsonlWriter::escape(std::string_view value) {
+    std::string escaped;
+    escaped.reserve(value.size());
+    for (const char ch : value) {
+        switch (ch) {
+            case '"':
+                escaped += "\\\"";
+                break;
+            case '\\':
+                escaped += "\\\\";
+                break;
+            case '\n':
+                escaped += "\\n";
+                break;
+            case '\r':
+                escaped += "\\r";
+                break;
+            case '\t':
+                escaped += "\\t";
+                break;
+            default:
+                escaped += ch;
+                break;
+        }
+    }
+    return escaped;
+}
+
+}  // namespace drawremake

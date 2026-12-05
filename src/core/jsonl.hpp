@@ -1,0 +1,24 @@
+#pragma once
+
+#include <ostream>
+#include <string>
+#include <string_view>
+
+#include "paper/paper_tracker.hpp"
+
+namespace drawremake {
+
+class JsonlWriter {
+public:
+    explicit JsonlWriter(std::ostream& output) : output_(&output) {}
+
+    void writePaperState(const PaperState& state);
+    void writeRawLine(std::string_view line);
+
+    static std::string escape(std::string_view value);
+
+private:
+    std::ostream* output_;
+};
+
+}  // namespace drawremake
