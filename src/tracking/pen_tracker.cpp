@@ -283,6 +283,30 @@ void updateAxisEstimate(const cv::Mat& gray,
     axis_confidence = std::max(measurement.confidence, axis_confidence * 0.90F);
 }
 
+
+bool acquireFromDetection(const FramePacket& frame,
+                          const cv::Mat& gray,
+                          const PaperState& paper,
+                          const PenTrackerConfig& config,
+                          SimplePenDetector& detector,
+                          std::vector<unsigned char>& template_pixels,
+                          int& template_width,
+                          int& template_height,
+                          Point2f& initial_tip,
+                          float& confidence) {
+    const auto detection = detector.detect(frame, paper);
+    if (!detection.has_value()) {
+        return false;
+    }
+    if (!extractTemplate(gray, detection->tip_image, config.template_radius, config.min_template_stddev, template_pixels,
+                         template_width, template_height)) {
+        return false;
+    }
+    initial_tip = detection->tip_image;
+    confidence = detection->confidence;
+    return true;
+}
+
 double frameDeltaSeconds(const TimestampNs newer, const TimestampNs older) {
     if (newer <= older) {
         return 0.0;
@@ -366,6 +390,7 @@ PenObservation PenTracker::update(const FramePacket& frame, const PaperState& pa
 
         initialized_ = true;
         coast_frames_ = 0;
+        acquisition_settling_frames_ = 2;
         last_tip_image_ = *initial_tip;
         velocity_px_per_second_ = {};
         last_timestamp_ns_ = frame.timestamp_ns;
@@ -400,8 +425,11 @@ PenObservation PenTracker::update(const FramePacket& frame, const PaperState& pa
         predicted.y += velocity_px_per_second_.y * static_cast<float>(dt_seconds);
     }
 
+    const int effective_search_radius = acquisition_settling_frames_ > 0
+                                              ? std::max(config_.search_radius, config_.acquisition_search_radius)
+                                              : config_.search_radius;
     const MatchResult match = matchTemplateInRoi(gray, template_pixels_, template_width_, template_height_, predicted,
-                                                 config_.search_radius);
+                                                 effective_search_radius);
     if (match.valid && match.score >= config_.min_match_score) {
         if (dt_seconds > 1.0e-4) {
             const float inverse_dt = static_cast<float>(1.0 / dt_seconds);
@@ -415,6 +443,9 @@ PenObservation PenTracker::update(const FramePacket& frame, const PaperState& pa
         last_tip_image_ = match.center;
         last_timestamp_ns_ = frame.timestamp_ns;
         coast_frames_ = 0;
+        if (acquisition_settling_frames_ > 0) {
+            --acquisition_settling_frames_;
+        }
         updateAxisEstimate(gray, match.center, config_, axis_image_, axis_confidence_);
 
         Point2f output_center = match.center;
@@ -435,6 +466,39 @@ PenObservation PenTracker::update(const FramePacket& frame, const PaperState& pa
     }
 
     ++coast_frames_;
+    if (config_.automatic_acquisition && coast_frames_ >= std::max(1, config_.reacquire_after_coast_frames)) {
+        Point2f redetected_tip;
+        float redetected_confidence = 0.0F;
+        std::vector<unsigned char> redetected_template;
+        int redetected_width = 0;
+        int redetected_height = 0;
+        if (acquireFromDetection(frame, gray, paper, config_, detector_, redetected_template, redetected_width,
+                                 redetected_height, redetected_tip, redetected_confidence)) {
+            template_pixels_ = std::move(redetected_template);
+            template_width_ = redetected_width;
+            template_height_ = redetected_height;
+            last_tip_image_ = redetected_tip;
+            velocity_px_per_second_ = {};
+            last_timestamp_ns_ = frame.timestamp_ns;
+            coast_frames_ = 0;
+            acquisition_settling_frames_ = 2;
+            axis_image_.reset();
+            axis_confidence_ = 0.0F;
+            updateAxisEstimate(gray, redetected_tip, config_, axis_image_, axis_confidence_);
+            output_filter_.reset();
+            const Point2f filtered = output_filter_.filter(redetected_tip, 1.0 / 60.0);
+            observation.status = PenTrackingState::Acquiring;
+            observation.tip_image = filtered;
+            observation.tip_image_raw = redetected_tip;
+            observation.tip_normalized = normalizedFromImage(paper, redetected_tip);
+            observation.tip_visible = true;
+            observation.confidence = redetected_confidence;
+            observation.template_match_score = 0.0F;
+            observation.axis_image = axis_image_;
+            observation.axis_confidence = axis_confidence_;
+            return observation;
+        }
+    }
     if (coast_frames_ <= config_.max_coast_frames) {
         observation.status = PenTrackingState::Coasting;
         observation.tip_image = predicted;

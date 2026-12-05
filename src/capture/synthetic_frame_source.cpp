@@ -35,6 +35,11 @@ Point2f penPositionAt(const SyntheticSceneSpec& spec, std::uint64_t sequence) {
 }
 
 
+bool penHidden(const SyntheticSceneSpec& spec, std::uint64_t sequence) {
+    return sequence >= static_cast<std::uint64_t>(std::max(0, spec.pen_hidden_start_frame)) &&
+           sequence < static_cast<std::uint64_t>(std::max(0, spec.pen_hidden_end_frame));
+}
+
 bool contactActive(const SyntheticSceneSpec& spec, std::uint64_t sequence) {
     return spec.pen_contact_enabled && sequence >= static_cast<std::uint64_t>(std::max(0, spec.pen_contact_start_frame)) &&
            sequence < static_cast<std::uint64_t>(std::max(0, spec.pen_contact_end_frame));
@@ -145,7 +150,7 @@ std::optional<FramePacket> SyntheticFrameSource::next() {
         const cv::Point2f to = paperNormalizedToImage(spec_, next_sequence_, spec_.pen_end_normalized);
         cv::line(image, from, to, cv::Scalar(28, 28, 32), 2, cv::LINE_AA);
     }
-    if (spec_.pen_enabled) {
+    if (spec_.pen_enabled && !penHidden(spec_, next_sequence_)) {
         if (spec_.ink_enabled) {
             if (contactActive(spec_, next_sequence_)) {
                 if (!has_last_ink_sequence_ || last_ink_sequence_ + 1U == next_sequence_) {

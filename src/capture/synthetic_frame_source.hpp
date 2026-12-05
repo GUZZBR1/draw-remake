@@ -19,6 +19,8 @@ struct SyntheticSceneSpec {
     Point2f pen_start_normalized{0.32F, 0.32F};
     Point2f pen_end_normalized{0.62F, 0.58F};
     bool pen_contact_enabled = false;
+    int pen_hidden_start_frame = 1 << 28;
+    int pen_hidden_end_frame = 0;
     int pen_contact_start_frame = 0;
     int pen_contact_end_frame = 1 << 28;
     bool ink_enabled = false;

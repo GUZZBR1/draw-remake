@@ -189,6 +189,57 @@ TEST(PenTrackerTest, RemainsLostWhenAutomaticAcquisitionFindsNoPen) {
     EXPECT_FALSE(observation.tip_visible);
 }
 
+TEST(PenTrackerTest, KeepsTrackingThroughFastInitialMotion) {
+    SyntheticSceneSpec spec;
+    spec.frame_count = 4;
+    spec.pen_enabled = true;
+    SyntheticFrameSource source(spec);
+    PaperTracker paper_tracker;
+    PenTracker tracker;
+
+    int visible_tracking_frames = 0;
+    while (const auto frame = source.next()) {
+        const auto paper = paper_tracker.update(*frame);
+        const auto observation = tracker.update(*frame, paper);
+        if (observation.tip_visible &&
+            (observation.status == PenTrackingState::Tracking || observation.status == PenTrackingState::Acquiring)) {
+            ++visible_tracking_frames;
+        }
+    }
+    EXPECT_EQ(visible_tracking_frames, spec.frame_count);
+}
+
+TEST(PenTrackerTest, ReacquiresAfterTemporaryOcclusion) {
+    SyntheticSceneSpec spec;
+    spec.frame_count = 12;
+    spec.pen_enabled = true;
+    spec.pen_hidden_start_frame = 4;
+    spec.pen_hidden_end_frame = 8;
+    SyntheticFrameSource source(spec);
+
+    PaperTracker paper_tracker;
+    PenTracker tracker;
+    bool saw_invisible_coast = false;
+    int first_tracking_after_occlusion = -1;
+    while (const auto frame = source.next()) {
+        const auto paper = paper_tracker.update(*frame);
+        const auto observation = tracker.update(*frame, paper);
+        if (frame->sequence >= 4 && frame->sequence < 8 &&
+            observation.status == PenTrackingState::Coasting && !observation.tip_visible) {
+            saw_invisible_coast = true;
+        }
+        if (frame->sequence >= 8 && first_tracking_after_occlusion < 0 &&
+            (observation.status == PenTrackingState::Tracking || observation.status == PenTrackingState::Acquiring) &&
+            observation.tip_visible) {
+            first_tracking_after_occlusion = static_cast<int>(frame->sequence);
+        }
+    }
+
+    EXPECT_TRUE(saw_invisible_coast);
+    EXPECT_GE(first_tracking_after_occlusion, 8);
+    EXPECT_LE(first_tracking_after_occlusion, 10);
+}
+
 TEST(PenTrackerTest, CoastsWithoutVisibilityThenBecomesLost) {
     SyntheticSceneSpec spec;
     spec.frame_count = 2;

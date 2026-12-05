@@ -42,9 +42,11 @@ struct PenTrackerConfig {
     bool automatic_acquisition = true;
     int template_radius = 18;
     int search_radius = 32;
+    int acquisition_search_radius = 80;
     float min_match_score = 0.45F;
     float velocity_smoothing = 0.35F;
     int max_coast_frames = 8;
+    int reacquire_after_coast_frames = 2;
     float min_template_stddev = 4.0F;
     bool smoothing_enabled = true;
     float one_euro_min_cutoff_hz = 1.0F;
@@ -73,6 +75,7 @@ private:
     Point2f velocity_px_per_second_{};
     TimestampNs last_timestamp_ns_ = 0;
     int coast_frames_ = 0;
+    int acquisition_settling_frames_ = 0;
     OneEuroPointFilter output_filter_;
     SimplePenDetector detector_;
     std::optional<Point2f> axis_image_;
