@@ -198,7 +198,9 @@ PenObservation PenTracker::update(const FramePacket& frame, const PaperState& pa
         last_timestamp_ns_ = frame.timestamp_ns;
 
         observation.status = PenTrackingState::Tracking;
-        observation.tip_image = initial_tip;
+        output_filter_.reset();
+        const Point2f filtered_initial = output_filter_.filter(initial_tip, 1.0 / 60.0);
+        observation.tip_image = filtered_initial;
         observation.tip_normalized = config_.assisted_tip_normalized;
         observation.tip_visible = true;
         observation.confidence = 0.65F;
@@ -229,9 +231,14 @@ PenObservation PenTracker::update(const FramePacket& frame, const PaperState& pa
         last_timestamp_ns_ = frame.timestamp_ns;
         coast_frames_ = 0;
 
+        Point2f output_center = match.center;
+        if (config_.smoothing_enabled) {
+            output_center = output_filter_.filter(match.center, dt_seconds > 1.0e-6 ? dt_seconds : 1.0 / 60.0);
+        }
+
         observation.status = PenTrackingState::Tracking;
-        observation.tip_image = match.center;
-        observation.tip_normalized = normalizedFromImage(paper, match.center);
+        observation.tip_image = output_center;
+        observation.tip_normalized = normalizedFromImage(paper, output_center);
         observation.tip_visible = true;
         observation.confidence = match.score;
         observation.template_match_score = match.score;

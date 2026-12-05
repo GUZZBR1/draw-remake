@@ -8,6 +8,7 @@
 #include "core/frame.hpp"
 #include "core/geometry.hpp"
 #include "paper/paper_tracker.hpp"
+#include "tracking/one_euro_filter.hpp"
 
 namespace drawremake {
 
@@ -40,12 +41,18 @@ struct PenTrackerConfig {
     float velocity_smoothing = 0.35F;
     int max_coast_frames = 8;
     float min_template_stddev = 4.0F;
+    bool smoothing_enabled = true;
+    float one_euro_min_cutoff_hz = 1.0F;
+    float one_euro_beta = 0.007F;
+    float one_euro_derivative_cutoff_hz = 1.0F;
 };
 
 class PenTracker {
 public:
-    PenTracker() = default;
-    explicit PenTracker(PenTrackerConfig config) : config_(config) {}
+    PenTracker() : PenTracker(PenTrackerConfig{}) {}
+    explicit PenTracker(PenTrackerConfig config)
+        : config_(config),
+          output_filter_(config.one_euro_min_cutoff_hz, config.one_euro_beta, config.one_euro_derivative_cutoff_hz) {}
 
     [[nodiscard]] PenObservation update(const FramePacket& frame, const PaperState& paper);
 
@@ -59,6 +66,7 @@ private:
     Point2f velocity_px_per_second_{};
     TimestampNs last_timestamp_ns_ = 0;
     int coast_frames_ = 0;
+    OneEuroPointFilter output_filter_;
 };
 
 }  // namespace drawremake
