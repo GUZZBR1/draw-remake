@@ -1,5 +1,8 @@
 target_sources(drawremake_core
     PRIVATE
+        capture/opencv_frame_adapter.cpp
+        capture/synthetic_frame_source.cpp
+        capture/video_file_frame_source.cpp
         core/homography.cpp
         core/jsonl.cpp
         paper/paper_tracker.cpp
