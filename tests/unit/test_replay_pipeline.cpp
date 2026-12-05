@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <filesystem>
 #include <sstream>
 #include <string>
 
@@ -14,6 +15,7 @@
 #include "contact/ink_trail_contact_evidence.hpp"
 #include "contact/shadow_contact_evidence.hpp"
 #include "ink/ink_engine.hpp"
+#include "render/diagnostic_image_renderer.hpp"
 
 namespace {
 
@@ -154,6 +156,51 @@ TEST(ReplayPipelineTest, ShadowEvidenceCanInitiateTouchAndInkConfirmsTrajectory)
     EXPECT_GT(summary.ink_points_committed, 0U);
     EXPECT_FALSE(ink.strokes().empty());
     EXPECT_NE(output.str().find("\"event\":\"point_committed\""), std::string::npos);
+}
+
+TEST(ReplayPipelineTest, DiagnosticRendererWritesInspectableFrames) {
+    const auto directory = std::filesystem::temp_directory_path() / "drawremake-diagnostic-test";
+    std::filesystem::remove_all(directory);
+
+    SyntheticSceneSpec spec;
+    spec.frame_count = 5;
+    spec.pen_enabled = true;
+    spec.pen_contact_enabled = true;
+    spec.shadow_enabled = true;
+    spec.ink_enabled = true;
+    SyntheticFrameSource source(spec);
+    PaperTracker paper_tracker;
+    PenTracker pen_tracker;
+    drawremake::ShadowContactEvidenceExtractor shadow_evidence;
+    drawremake::InkTrailContactEvidenceExtractor ink_evidence;
+    drawremake::CompositeContactEvidenceExtractor evidence;
+    evidence.addExtractor(&shadow_evidence);
+    evidence.addExtractor(&ink_evidence);
+    drawremake::ContactClassifier contact_classifier;
+    drawremake::InkEngine ink;
+    Telemetry telemetry;
+    std::ostringstream output;
+    JsonlWriter writer(output);
+    drawremake::DiagnosticImageRenderer renderer(drawremake::DiagnosticImageRendererConfig{directory});
+
+    ReplayModules modules;
+    modules.pen = &pen_tracker;
+    modules.contact_evidence = &evidence;
+    modules.contact_classifier = &contact_classifier;
+    modules.ink = &ink;
+    modules.frame_observer = [&renderer](const drawremake::ReplayFrameSnapshot& snapshot) { renderer.render(snapshot); };
+    const auto summary = runReplay(source, paper_tracker, telemetry, writer, {}, modules);
+
+    EXPECT_EQ(summary.frames_read, 5U);
+    EXPECT_EQ(renderer.frames_written(), 5U);
+    for (int frame = 0; frame < 5; ++frame) {
+        std::ostringstream name;
+        name << "frame_00000" << frame << ".png";
+        const auto path = directory / name.str();
+        EXPECT_TRUE(std::filesystem::exists(path)) << path;
+        EXPECT_GT(std::filesystem::file_size(path), 1000U);
+    }
+    std::filesystem::remove_all(directory);
 }
 
 TEST(ReplayPipelineTest, HonorsFrameLimit) {

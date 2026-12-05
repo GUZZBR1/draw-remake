@@ -143,6 +143,13 @@ ReplaySummary runReplay(FrameSource& source,
                 output.writeInkEvent(event);
             }
         }
+
+        if (modules.frame_observer) {
+            modules.frame_observer(ReplayFrameSnapshot{*frame, state,
+                                                       pen_observation.has_value() ? &*pen_observation : nullptr,
+                                                       contact_assessment.has_value() ? &*contact_assessment : nullptr,
+                                                       modules.ink});
+        }
     }
 
     return summary;

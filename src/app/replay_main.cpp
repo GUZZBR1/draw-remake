@@ -14,6 +14,7 @@
 #include "contact/ink_trail_contact_evidence.hpp"
 #include "contact/shadow_contact_evidence.hpp"
 #include "ink/ink_engine.hpp"
+#include "render/diagnostic_image_renderer.hpp"
 
 namespace {
 
@@ -43,6 +44,7 @@ int main(int argc, char** argv) {
     bool use_synthetic = false;
     std::string input_path;
     std::string output_path;
+    std::string render_debug_path;
     int max_frames = 0;
     int synthetic_frames = 120;
     bool realtime = false;
@@ -64,6 +66,8 @@ int main(int argc, char** argv) {
                 input_path = argv[++i];
             } else if (arg == "--output" && i + 1 < argc) {
                 output_path = argv[++i];
+            } else if (arg == "--render-debug" && i + 1 < argc) {
+                render_debug_path = argv[++i];
             } else if (arg == "--frames" && i + 1 < argc) {
                 max_frames = parseInt(argv[++i], "--frames");
             } else if (arg == "--synthetic-frames" && i + 1 < argc) {
@@ -157,6 +161,14 @@ int main(int argc, char** argv) {
             modules.contact_evidence = &contact_evidence;
             modules.contact_classifier = &contact_classifier;
             modules.ink = &ink;
+        }
+        std::unique_ptr<drawremake::DiagnosticImageRenderer> diagnostic_renderer;
+        if (!render_debug_path.empty()) {
+            diagnostic_renderer = std::make_unique<drawremake::DiagnosticImageRenderer>(
+                drawremake::DiagnosticImageRendererConfig{render_debug_path});
+            modules.frame_observer = [&diagnostic_renderer](const drawremake::ReplayFrameSnapshot& snapshot) {
+                diagnostic_renderer->render(snapshot);
+            };
         }
         drawremake::ReplayOptions options;
         options.max_frames = max_frames;

@@ -12,6 +12,7 @@ target_sources(drawremake_core
         core/jsonl.cpp
         ink/ink_engine.cpp
         paper/paper_tracker.cpp
+        render/diagnostic_image_renderer.cpp
         telemetry/telemetry.cpp
         tracking/pen_detector.cpp
         tracking/pen_tracker.cpp

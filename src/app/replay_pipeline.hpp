@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 
 #include "capture/frame_source.hpp"
 #include "core/jsonl.hpp"
@@ -17,11 +18,20 @@ struct ReplayOptions {
     bool realtime = false;
 };
 
+struct ReplayFrameSnapshot {
+    const FramePacket& frame;
+    const PaperState& paper;
+    const PenObservation* pen = nullptr;
+    const ContactAssessment* contact = nullptr;
+    const InkEngine* ink = nullptr;
+};
+
 struct ReplayModules {
     PenTracker* pen = nullptr;
     ContactEvidenceExtractor* contact_evidence = nullptr;
     ContactClassifier* contact_classifier = nullptr;
     InkEngine* ink = nullptr;
+    std::function<void(const ReplayFrameSnapshot&)> frame_observer;
 };
 
 struct ReplaySummary {

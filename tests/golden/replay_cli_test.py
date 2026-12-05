@@ -69,4 +69,17 @@ assert len(contact_records) == 8
 assert any(record['state'] == 'touch' and record['touch_committed'] for record in contact_records)
 assert any(record['type'] == 'ink' and record['event'] == 'point_committed' for record in ink_records)
 assert 'ink_points=' in result.stderr
+
+render_dir = workdir / 'rendered'
+result = subprocess.run(
+    [args.exe, '--synthetic', '--synthetic-ink', '--synthetic-frames', '6', '--output', str(workdir / 'render.jsonl'),
+     '--render-debug', str(render_dir)],
+    text=True,
+    capture_output=True,
+    check=False,
+)
+assert result.returncode == 0, result.stderr
+rendered_frames = sorted(render_dir.glob('frame_*.png'))
+assert len(rendered_frames) == 6, f'esperava 6 frames renderizados, obteve {len(rendered_frames)}'
+assert all(path.stat().st_size > 1000 for path in rendered_frames)
 print('replay_cli_golden ok')
