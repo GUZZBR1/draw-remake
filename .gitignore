@@ -1,0 +1,28 @@
+# Build outputs
+build/
+cmake-build-*/
+out/
+
+# Generated reports and runtime artifacts
+*.jsonl
+*.log
+*.prof
+*.trace
+
+# Local datasets and large media fixtures
+data/raw/
+data/cache/
+tests/fixtures/large/
+
+# Python tooling
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Editor/OS noise
+.vscode/
+.idea/
+.DS_Store
