@@ -4,8 +4,10 @@ target_sources(drawremake_core
         capture/opencv_frame_adapter.cpp
         capture/synthetic_frame_source.cpp
         capture/video_file_frame_source.cpp
+        contact/contact_classifier.cpp
         core/homography.cpp
         core/jsonl.cpp
+        ink/ink_engine.cpp
         paper/paper_tracker.cpp
         telemetry/telemetry.cpp
         tracking/pen_tracker.cpp
