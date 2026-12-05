@@ -260,6 +260,13 @@ void updateAxisEstimate(const cv::Mat& gray,
         axis_confidence *= 0.92F;
         return;
     }
+    if (axis_state.has_value() && axis_confidence > 0.35F) {
+        const float consistency = axis_state->x * measurement.axis.x + axis_state->y * measurement.axis.y;
+        if (consistency < 0.90F) {
+            axis_confidence *= 0.97F;
+            return;
+        }
+    }
     const float alpha = std::clamp(config.axis_smoothing, 0.0F, 1.0F);
     if (!axis_state.has_value()) {
         axis_state = measurement.axis;
@@ -368,7 +375,9 @@ PenObservation PenTracker::update(const FramePacket& frame, const PaperState& pa
             axis_image_ = detected_axis;
             axis_confidence_ = 0.75F;
         }
-        updateAxisEstimate(gray, *initial_tip, config_, axis_image_, axis_confidence_);
+        if (!detected_axis.has_value()) {
+            updateAxisEstimate(gray, *initial_tip, config_, axis_image_, axis_confidence_);
+        }
 
         observation.status = automatically_acquired ? PenTrackingState::Acquiring : PenTrackingState::Tracking;
         output_filter_.reset();

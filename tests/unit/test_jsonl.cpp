@@ -50,8 +50,8 @@ TEST(JsonlWriterTest, WritesPenObservationWithNullableCoordinates) {
 
     EXPECT_EQ(output.str(),
               "{\"type\":\"pen\",\"sequence\":3,\"timestamp_ns\":50000000,\"status\":\"tracking\","
-              "\"tip_visible\":true,\"confidence\":0.800000,\"template_match_score\":0.900000,"
-              "\"tip_image\":[123.250000,234.500000],\"tip_normalized\":[0.400000,0.600000]}\n");
+              "\"tip_visible\":true,\"confidence\":0.800000,\"template_match_score\":0.900000,\"axis_confidence\":0.000000,"
+              "\"tip_image\":[123.250000,234.500000],\"tip_normalized\":[0.400000,0.600000],\"axis_image\":null}\n");
 
     output.str("");
     output.clear();
