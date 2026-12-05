@@ -34,6 +34,17 @@ Point2f penPositionAt(const SyntheticSceneSpec& spec, std::uint64_t sequence) {
             spec.pen_start_normalized.y + t * (spec.pen_end_normalized.y - spec.pen_start_normalized.y)};
 }
 
+void drawSyntheticInk(cv::Mat& image, const SyntheticSceneSpec& spec, std::uint64_t sequence) {
+    if (!spec.ink_enabled || !spec.pen_contact_enabled) {
+        return;
+    }
+    for (std::uint64_t earlier = 1; earlier <= sequence; ++earlier) {
+        const cv::Point2f from = paperNormalizedToImage(spec, earlier - 1, penPositionAt(spec, earlier - 1));
+        const cv::Point2f to = paperNormalizedToImage(spec, earlier, penPositionAt(spec, earlier));
+        cv::line(image, from, to, cv::Scalar(28, 28, 32), 2, cv::LINE_AA);
+    }
+}
+
 void drawSyntheticPen(cv::Mat& image, const SyntheticSceneSpec& spec, std::uint64_t sequence) {
     const cv::Point2f tip = paperNormalizedToImage(spec, sequence, penPositionAt(spec, sequence));
     const cv::Point2f tail(tip.x + 43.0F, tip.y - 64.0F);
@@ -74,6 +85,7 @@ std::optional<FramePacket> SyntheticFrameSource::next() {
     cv::fillConvexPoly(image, polygon, cv::Scalar(238, 241, 244), cv::LINE_AA);
     cv::polylines(image, polygon, true, cv::Scalar(80, 90, 100), 2, cv::LINE_AA);
     if (spec_.pen_enabled) {
+        drawSyntheticInk(image, spec_, next_sequence_);
         drawSyntheticPen(image, spec_, next_sequence_);
     }
 

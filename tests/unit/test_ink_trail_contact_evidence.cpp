@@ -1,0 +1,61 @@
+#include <gtest/gtest.h>
+
+#include "capture/synthetic_frame_source.hpp"
+#include "contact/ink_trail_contact_evidence.hpp"
+#include "paper/paper_tracker.hpp"
+#include "tracking/pen_tracker.hpp"
+
+namespace {
+
+using drawremake::InkTrailContactEvidenceExtractor;
+using drawremake::PaperTracker;
+using drawremake::PenTracker;
+using drawremake::PenTrackerConfig;
+using drawremake::SyntheticFrameSource;
+using drawremake::SyntheticSceneSpec;
+
+struct ReplayResult {
+    float last_score = 0.0F;
+    float last_confidence = 0.0F;
+    bool visible = false;
+};
+
+ReplayResult replayEvidence(bool ink_enabled) {
+    SyntheticSceneSpec spec;
+    spec.frame_count = 8;
+    spec.pen_enabled = true;
+    spec.pen_contact_enabled = true;
+    spec.ink_enabled = ink_enabled;
+    SyntheticFrameSource source(spec);
+    PaperTracker paper_tracker;
+    PenTrackerConfig pen_config;
+    pen_config.assisted_tip_normalized = spec.pen_start_normalized;
+    PenTracker pen_tracker(pen_config);
+    InkTrailContactEvidenceExtractor extractor;
+
+    ReplayResult result;
+    while (const auto frame = source.next()) {
+        const auto paper = paper_tracker.update(*frame);
+        const auto pen = pen_tracker.update(*frame, paper);
+        const auto evidence = extractor.extract(*frame, pen);
+        result.last_score = evidence.touch_score;
+        result.last_confidence = evidence.evidence_confidence;
+        result.visible = evidence.pen_visible;
+    }
+    return result;
+}
+
+TEST(InkTrailContactEvidenceTest, DetectsDepositedInkBehindMovingPen) {
+    const auto result = replayEvidence(true);
+    EXPECT_TRUE(result.visible);
+    EXPECT_GT(result.last_score, 0.45F);
+    EXPECT_GT(result.last_confidence, 0.25F);
+}
+
+TEST(InkTrailContactEvidenceTest, DoesNotInventInkWhenContactIsAbsent) {
+    const auto result = replayEvidence(false);
+    EXPECT_TRUE(result.visible);
+    EXPECT_LT(result.last_score, 0.35F);
+}
+
+}  // namespace

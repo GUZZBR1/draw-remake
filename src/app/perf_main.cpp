@@ -10,6 +10,8 @@
 #include "paper/paper_tracker.hpp"
 #include "telemetry/telemetry.hpp"
 #include "tracking/pen_tracker.hpp"
+#include "contact/ink_trail_contact_evidence.hpp"
+#include "ink/ink_engine.hpp"
 
 namespace {
 
@@ -40,6 +42,7 @@ int main(int argc, char** argv) {
     int height = 480;
     std::string input_path;
     bool track_pen = false;
+    bool visual_contact = false;
     float pen_tip_x = 0.0F;
     float pen_tip_y = 0.0F;
 
@@ -54,6 +57,8 @@ int main(int argc, char** argv) {
                 height = parseInt(argv[++i], "--height");
             } else if (arg == "--input" && i + 1 < argc) {
                 input_path = argv[++i];
+            } else if (arg == "--visual-contact") {
+                visual_contact = true;
             } else if (arg == "--pen-tip" && i + 2 < argc) {
                 pen_tip_x = std::stof(argv[++i]);
                 pen_tip_y = std::stof(argv[++i]);
@@ -79,6 +84,8 @@ int main(int argc, char** argv) {
             spec.height = height;
             spec.frame_count = frames;
             spec.pen_enabled = true;
+            spec.pen_contact_enabled = visual_contact;
+            spec.ink_enabled = visual_contact;
             if (!track_pen) {
                 pen_tip_x = spec.pen_start_normalized.x;
                 pen_tip_y = spec.pen_start_normalized.y;
@@ -99,9 +106,18 @@ int main(int argc, char** argv) {
             pen_config.assisted_tip_normalized = drawremake::Point2f{pen_tip_x, pen_tip_y};
             pen_tracker = std::make_unique<drawremake::PenTracker>(pen_config);
         }
+        drawremake::InkTrailContactEvidenceExtractor contact_evidence;
+        drawremake::ContactClassifier contact_classifier;
+        drawremake::InkEngine ink;
+        drawremake::ReplayModules modules{.pen = pen_tracker.get()};
+        if (visual_contact && pen_tracker != nullptr) {
+            modules.contact_evidence = &contact_evidence;
+            modules.contact_classifier = &contact_classifier;
+            modules.ink = &ink;
+        }
         drawremake::ReplayOptions options;
         options.max_frames = frames;
-        const auto summary = runReplay(*source, tracker, telemetry, writer, options, pen_tracker.get());
+        const auto summary = runReplay(*source, tracker, telemetry, writer, options, modules);
 
         std::cout << std::fixed;
         std::cout << "{\n  \"frames_read\":" << summary.frames_read << ",\n"
@@ -110,6 +126,8 @@ int main(int argc, char** argv) {
                   << "  \"stages\":{\n";
         printStage("paper", telemetry.stats(drawremake::Stage::Paper), true);
         printStage("tracking", telemetry.stats(drawremake::Stage::Tracking), true);
+        printStage("contact", telemetry.stats(drawremake::Stage::Contact), true);
+        printStage("ink", telemetry.stats(drawremake::Stage::Ink), true);
         printStage("total", telemetry.stats(drawremake::Stage::Total), false);
         std::cout << "  }\n}\n";
         return summary.frames_read > 0 ? 0 : 1;

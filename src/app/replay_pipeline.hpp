@@ -7,12 +7,21 @@
 #include "paper/paper_tracker.hpp"
 #include "telemetry/telemetry.hpp"
 #include "tracking/pen_tracker.hpp"
+#include "contact/contact_classifier.hpp"
+#include "ink/ink_engine.hpp"
 
 namespace drawremake {
 
 struct ReplayOptions {
     int max_frames = 0;
     bool realtime = false;
+};
+
+struct ReplayModules {
+    PenTracker* pen = nullptr;
+    ContactEvidenceExtractor* contact_evidence = nullptr;
+    ContactClassifier* contact_classifier = nullptr;
+    InkEngine* ink = nullptr;
 };
 
 struct ReplaySummary {
@@ -27,6 +36,10 @@ struct ReplaySummary {
     std::uint64_t pen_tracking = 0;
     std::uint64_t pen_coasting = 0;
     std::uint64_t pen_occluded = 0;
+    std::uint64_t contact_hover = 0;
+    std::uint64_t contact_touch = 0;
+    std::uint64_t contact_uncertain = 0;
+    std::uint64_t ink_points_committed = 0;
 };
 
 ReplaySummary runReplay(FrameSource& source,
@@ -34,6 +47,6 @@ ReplaySummary runReplay(FrameSource& source,
                         Telemetry& telemetry,
                         JsonlWriter& output,
                         const ReplayOptions& options,
-                        PenTracker* pen_tracker = nullptr);
+                        const ReplayModules& modules = {});
 
 }  // namespace drawremake

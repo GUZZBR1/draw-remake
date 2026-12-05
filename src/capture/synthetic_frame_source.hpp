@@ -17,6 +17,8 @@ struct SyntheticSceneSpec {
     bool pen_enabled = false;
     Point2f pen_start_normalized{0.32F, 0.32F};
     Point2f pen_end_normalized{0.62F, 0.58F};
+    bool pen_contact_enabled = false;
+    bool ink_enabled = false;
 };
 
 class SyntheticFrameSource final : public FrameSource {

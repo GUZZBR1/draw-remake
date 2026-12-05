@@ -28,6 +28,14 @@ void paceRealtimeFrame(const FramePacket& frame,
     }
 }
 
+std::uint64_t committedInkPoints(const InkEngine& ink) {
+    std::uint64_t count = 0;
+    for (const auto& stroke : ink.strokes()) {
+        count += stroke.points.size();
+    }
+    return count;
+}
+
 }  // namespace
 
 ReplaySummary runReplay(FrameSource& source,
@@ -35,7 +43,7 @@ ReplaySummary runReplay(FrameSource& source,
                         Telemetry& telemetry,
                         JsonlWriter& output,
                         const ReplayOptions& options,
-                        PenTracker* pen_tracker) {
+                        const ReplayModules& modules) {
     ReplaySummary summary;
     bool has_first_timestamp = false;
     TimestampNs first_timestamp_ns = 0;
@@ -79,13 +87,14 @@ ReplaySummary runReplay(FrameSource& source,
         }
         output.writePaperState(state);
 
-        if (pen_tracker != nullptr) {
-            PenObservation pen_observation;
+        std::optional<PenObservation> pen_observation;
+        if (modules.pen != nullptr) {
+            PenObservation observed;
             {
                 const auto tracking_measurement = telemetry.measure(Stage::Tracking);
-                pen_observation = pen_tracker->update(*frame, state);
+                observed = modules.pen->update(*frame, state);
             }
-            switch (pen_observation.status) {
+            switch (observed.status) {
                 case PenTrackingState::Lost:
                     ++summary.pen_lost;
                     break;
@@ -102,7 +111,40 @@ ReplaySummary runReplay(FrameSource& source,
                     ++summary.pen_occluded;
                     break;
             }
-            output.writePenObservation(pen_observation);
+            output.writePenObservation(observed);
+            pen_observation = observed;
+        }
+
+        std::optional<ContactAssessment> contact_assessment;
+        if (pen_observation.has_value() && modules.contact_evidence != nullptr && modules.contact_classifier != nullptr) {
+            ContactAssessment assessed;
+            {
+                const auto contact_measurement = telemetry.measure(Stage::Contact);
+                const ContactFeatures features = modules.contact_evidence->extract(*frame, *pen_observation);
+                assessed = modules.contact_classifier->update(features);
+            }
+            switch (assessed.state) {
+                case ContactState::Hover:
+                    ++summary.contact_hover;
+                    break;
+                case ContactState::Touch:
+                    ++summary.contact_touch;
+                    break;
+                case ContactState::Uncertain:
+                    ++summary.contact_uncertain;
+                    break;
+            }
+            output.writeContactAssessment(assessed);
+            contact_assessment = assessed;
+        }
+
+        if (pen_observation.has_value() && contact_assessment.has_value() && modules.ink != nullptr) {
+            const std::uint64_t before = committedInkPoints(*modules.ink);
+            {
+                const auto ink_measurement = telemetry.measure(Stage::Ink);
+                modules.ink->update(*pen_observation, *contact_assessment);
+            }
+            summary.ink_points_committed += committedInkPoints(*modules.ink) - before;
         }
     }
 

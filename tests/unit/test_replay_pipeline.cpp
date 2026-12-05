@@ -9,12 +9,16 @@
 #include "paper/paper_tracker.hpp"
 #include "telemetry/telemetry.hpp"
 #include "tracking/pen_tracker.hpp"
+#include "contact/contact_classifier.hpp"
+#include "contact/ink_trail_contact_evidence.hpp"
+#include "ink/ink_engine.hpp"
 
 namespace {
 
 using drawremake::JsonlWriter;
 using drawremake::PaperTracker;
 using drawremake::ReplayOptions;
+using drawremake::ReplayModules;
 using drawremake::runReplay;
 using drawremake::Stage;
 using drawremake::SyntheticFrameSource;
@@ -70,13 +74,47 @@ TEST(ReplayPipelineTest, EmitsPenObservationsWhenTrackerIsProvided) {
     JsonlWriter writer(output);
 
     ReplayOptions options;
-    const auto summary = runReplay(source, paper_tracker, telemetry, writer, options, &pen_tracker);
+    const auto summary = runReplay(source, paper_tracker, telemetry, writer, options, {.pen = &pen_tracker});
 
     EXPECT_EQ(summary.frames_read, 5U);
     EXPECT_EQ(summary.pen_tracking, 5U);
     EXPECT_EQ(countLines(output.str()), 10U);
     EXPECT_NE(output.str().find("\"type\":\"pen\""), std::string::npos);
     EXPECT_EQ(telemetry.stats(Stage::Tracking).count, 5U);
+}
+
+TEST(ReplayPipelineTest, EmitsContactAndCommitsInkFromVisualEvidence) {
+    SyntheticSceneSpec spec;
+    spec.frame_count = 6;
+    spec.pen_enabled = true;
+    spec.pen_contact_enabled = true;
+    spec.ink_enabled = true;
+    SyntheticFrameSource source(spec);
+    PaperTracker paper_tracker;
+    PenTrackerConfig pen_config;
+    pen_config.assisted_tip_normalized = spec.pen_start_normalized;
+    PenTracker pen_tracker(pen_config);
+    drawremake::InkTrailContactEvidenceExtractor evidence;
+    drawremake::ContactClassifier contact_classifier;
+    drawremake::InkEngine ink;
+    Telemetry telemetry;
+    std::ostringstream output;
+    JsonlWriter writer(output);
+
+    ReplayOptions options;
+    ReplayModules modules;
+    modules.pen = &pen_tracker;
+    modules.contact_evidence = &evidence;
+    modules.contact_classifier = &contact_classifier;
+    modules.ink = &ink;
+    const auto summary = runReplay(source, paper_tracker, telemetry, writer, options, modules);
+
+    EXPECT_EQ(summary.pen_tracking, 6U);
+    EXPECT_GT(summary.contact_touch, 0U);
+    EXPECT_GT(summary.ink_points_committed, 0U);
+    EXPECT_NE(output.str().find("\"type\":\"contact\""), std::string::npos);
+    EXPECT_FALSE(ink.strokes().empty());
+    EXPECT_EQ(telemetry.stats(Stage::Contact).count, 6U);
 }
 
 TEST(ReplayPipelineTest, HonorsFrameLimit) {

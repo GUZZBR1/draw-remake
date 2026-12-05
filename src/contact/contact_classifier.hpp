@@ -4,8 +4,11 @@
 #include <string_view>
 
 #include "core/frame.hpp"
+#include "core/geometry.hpp"
 
 namespace drawremake {
+
+struct PenObservation;
 
 enum class ContactState {
     Hover,
@@ -30,6 +33,12 @@ struct ContactAssessment {
     float touch_probability = 0.0F;
     float confidence = 0.0F;
     bool touch_committed = false;
+};
+
+class ContactEvidenceExtractor {
+public:
+    virtual ~ContactEvidenceExtractor() = default;
+    [[nodiscard]] virtual ContactFeatures extract(const FramePacket& frame, const PenObservation& pen) = 0;
 };
 
 struct ContactClassifierConfig {

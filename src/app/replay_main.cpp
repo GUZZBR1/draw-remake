@@ -10,6 +10,8 @@
 #include "paper/paper_tracker.hpp"
 #include "telemetry/telemetry.hpp"
 #include "tracking/pen_tracker.hpp"
+#include "contact/ink_trail_contact_evidence.hpp"
+#include "ink/ink_engine.hpp"
 
 namespace {
 
@@ -20,6 +22,8 @@ void printUsage(const char* program) {
               << "  --realtime          preserva o ritmo dos timestamps ao reproduzir arquivo\n"
               << "  --synthetic-frames N  frames sintéticos quando --synthetic é usado\n"
               << "  --synthetic-pen       inclui caneta sintética em movimento\n"
+              << "  --synthetic-ink       inclui contato e trilha de tinta sintéticos\n"
+              << "  --visual-contact      extrai evidência visual de tinta para contato\n"
               << "  --pen-tip X Y         aquisição assistida da ponta em coordenadas normalizadas\n";
 }
 
@@ -41,6 +45,8 @@ int main(int argc, char** argv) {
     int synthetic_frames = 120;
     bool realtime = false;
     bool synthetic_pen = false;
+    bool synthetic_ink = false;
+    bool visual_contact = false;
     bool track_pen = false;
     float pen_tip_x = 0.0F;
     float pen_tip_y = 0.0F;
@@ -60,6 +66,12 @@ int main(int argc, char** argv) {
                 synthetic_frames = parseInt(argv[++i], "--synthetic-frames");
             } else if (arg == "--synthetic-pen") {
                 synthetic_pen = true;
+            } else if (arg == "--synthetic-ink") {
+                synthetic_pen = true;
+                synthetic_ink = true;
+                visual_contact = true;
+            } else if (arg == "--visual-contact") {
+                visual_contact = true;
             } else if (arg == "--pen-tip" && i + 2 < argc) {
                 pen_tip_x = std::stof(argv[++i]);
                 pen_tip_y = std::stof(argv[++i]);
@@ -90,6 +102,8 @@ int main(int argc, char** argv) {
             drawremake::SyntheticSceneSpec spec;
             spec.frame_count = synthetic_frames;
             spec.pen_enabled = synthetic_pen;
+            spec.pen_contact_enabled = synthetic_ink;
+            spec.ink_enabled = synthetic_ink;
             if (synthetic_pen && !track_pen) {
                 pen_tip_x = spec.pen_start_normalized.x;
                 pen_tip_y = spec.pen_start_normalized.y;
@@ -120,16 +134,26 @@ int main(int argc, char** argv) {
             pen_config.assisted_tip_normalized = drawremake::Point2f{pen_tip_x, pen_tip_y};
             pen_tracker = std::make_unique<drawremake::PenTracker>(pen_config);
         }
+        drawremake::InkTrailContactEvidenceExtractor contact_evidence;
+        drawremake::ContactClassifier contact_classifier;
+        drawremake::InkEngine ink;
+        drawremake::ReplayModules modules{.pen = pen_tracker.get()};
+        if (visual_contact && pen_tracker != nullptr) {
+            modules.contact_evidence = &contact_evidence;
+            modules.contact_classifier = &contact_classifier;
+            modules.ink = &ink;
+        }
         drawremake::ReplayOptions options;
         options.max_frames = max_frames;
         options.realtime = realtime;
-        const auto summary = runReplay(*source, tracker, telemetry, writer, options, pen_tracker.get());
+        const auto summary = runReplay(*source, tracker, telemetry, writer, options, modules);
 
         std::cerr << "frames=" << summary.frames_read << " valid=" << summary.frames_valid
                   << " paper_locked=" << summary.paper_locked << " detecting=" << summary.paper_detecting
                   << " degraded=" << summary.paper_degraded << " lost=" << summary.paper_lost
                   << " pen_tracking=" << summary.pen_tracking << " pen_coasting=" << summary.pen_coasting
-                  << " pen_lost=" << summary.pen_lost << '\n';
+                  << " pen_lost=" << summary.pen_lost << " contact_touch=" << summary.contact_touch
+                  << " contact_uncertain=" << summary.contact_uncertain << " ink_points=" << summary.ink_points_committed << '\n';
         return summary.frames_read > 0 ? 0 : 1;
     } catch (const std::exception& error) {
         std::cerr << "erro: " << error.what() << '\n';

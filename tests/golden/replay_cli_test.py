@@ -50,4 +50,21 @@ assert len(pen_records) == 6
 assert all(record['status'] == 'tracking' for record in pen_records)
 assert all(record['tip_visible'] for record in pen_records)
 assert all(record['tip_normalized'] is not None for record in pen_records)
+
+ink_output = workdir / 'replay-ink.jsonl'
+if ink_output.exists():
+    ink_output.unlink()
+result = subprocess.run(
+    [args.exe, '--synthetic', '--synthetic-ink', '--synthetic-frames', '8', '--output', str(ink_output)],
+    text=True,
+    capture_output=True,
+    check=False,
+)
+assert result.returncode == 0, result.stderr
+ink_records = [json.loads(line) for line in ink_output.read_text().splitlines()]
+assert len(ink_records) == 24, f'esperava paper+pen+contact por frame, obteve {len(ink_records)}'
+contact_records = [record for record in ink_records if record['type'] == 'contact']
+assert len(contact_records) == 8
+assert any(record['state'] == 'touch' and record['touch_committed'] for record in contact_records)
+assert 'ink_points=' in result.stderr
 print('replay_cli_golden ok')

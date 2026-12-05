@@ -54,6 +54,18 @@ void JsonlWriter::writePenObservation(const PenObservation& observation) {
     writeRawLine(line.str());
 }
 
+void JsonlWriter::writeContactAssessment(const ContactAssessment& assessment) {
+    std::ostringstream line;
+    line << std::fixed << std::setprecision(6);
+    line << "{\"type\":\"contact\",\"sequence\":" << assessment.sequence
+         << ",\"timestamp_ns\":" << assessment.timestamp_ns
+         << ",\"state\":\"" << escape(std::string(toString(assessment.state))) << "\""
+         << ",\"touch_probability\":" << static_cast<double>(assessment.touch_probability)
+         << ",\"confidence\":" << static_cast<double>(assessment.confidence)
+         << ",\"touch_committed\":" << (assessment.touch_committed ? "true" : "false") << "}\n";
+    writeRawLine(line.str());
+}
+
 void JsonlWriter::writeRawLine(std::string_view line) {
     (*output_) << line;
     if (!line.empty() && line.back() != '\n') {

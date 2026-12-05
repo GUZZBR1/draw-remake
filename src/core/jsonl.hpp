@@ -6,6 +6,7 @@
 
 #include "paper/paper_tracker.hpp"
 #include "tracking/pen_tracker.hpp"
+#include "contact/contact_classifier.hpp"
 
 namespace drawremake {
 
@@ -15,6 +16,7 @@ public:
 
     void writePaperState(const PaperState& state);
     void writePenObservation(const PenObservation& observation);
+    void writeContactAssessment(const ContactAssessment& assessment);
     void writeRawLine(std::string_view line);
 
     static std::string escape(std::string_view value);
