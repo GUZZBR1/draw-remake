@@ -1,0 +1,99 @@
+#include <iostream>
+#include <memory>
+#include <sstream>
+#include <string>
+
+#include "app/replay_pipeline.hpp"
+#include "capture/synthetic_frame_source.hpp"
+#include "capture/video_file_frame_source.hpp"
+#include "core/jsonl.hpp"
+#include "paper/paper_tracker.hpp"
+#include "telemetry/telemetry.hpp"
+
+namespace {
+
+void printUsage(const char* program) {
+    std::cerr << "uso: " << program << " [--frames N] [--width N] [--height N] [--input PATH]\n";
+}
+
+int parseInt(const char* value, const char* name) {
+    try {
+        return std::stoi(value);
+    } catch (...) {
+        throw std::runtime_error(std::string("valor inválido para ") + name + ": " + value);
+    }
+}
+
+void printStage(const char* name, const drawremake::StageStats& stats, bool trailing_comma) {
+    std::cout << "    \"" << name << "\":{\"count\":" << stats.count << ",\"mean_ns\":" << stats.mean_ns
+              << ",\"p50_ns\":" << stats.p50_ns << ",\"p95_ns\":" << stats.p95_ns
+              << ",\"p99_ns\":" << stats.p99_ns << ",\"max_ns\":" << stats.max_ns << "}"
+              << (trailing_comma ? ",\n" : "\n");
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    int frames = 300;
+    int width = 640;
+    int height = 480;
+    std::string input_path;
+
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        try {
+            if (arg == "--frames" && i + 1 < argc) {
+                frames = parseInt(argv[++i], "--frames");
+            } else if (arg == "--width" && i + 1 < argc) {
+                width = parseInt(argv[++i], "--width");
+            } else if (arg == "--height" && i + 1 < argc) {
+                height = parseInt(argv[++i], "--height");
+            } else if (arg == "--input" && i + 1 < argc) {
+                input_path = argv[++i];
+            } else if (arg == "--help") {
+                printUsage(argv[0]);
+                return 0;
+            } else {
+                printUsage(argv[0]);
+                return 2;
+            }
+        } catch (const std::exception& error) {
+            std::cerr << "erro: " << error.what() << '\n';
+            return 2;
+        }
+    }
+
+    try {
+        std::unique_ptr<drawremake::FrameSource> source;
+        if (input_path.empty()) {
+            drawremake::SyntheticSceneSpec spec;
+            spec.width = width;
+            spec.height = height;
+            spec.frame_count = frames;
+            source = std::make_unique<drawremake::SyntheticFrameSource>(spec);
+        } else {
+            source = std::make_unique<drawremake::VideoFileFrameSource>(input_path);
+        }
+
+        drawremake::PaperTracker tracker;
+        drawremake::Telemetry telemetry(8192);
+        std::ostringstream discarded_output;
+        drawremake::JsonlWriter writer(discarded_output);
+        drawremake::ReplayOptions options;
+        options.max_frames = frames;
+        const auto summary = runReplay(*source, tracker, telemetry, writer, options);
+
+        std::cout << std::fixed;
+        std::cout << "{\n  \"frames_read\":" << summary.frames_read << ",\n"
+                  << "  \"frames_valid\":" << summary.frames_valid << ",\n"
+                  << "  \"paper_locked\":" << summary.paper_locked << ",\n"
+                  << "  \"stages\":{\n";
+        printStage("paper", telemetry.stats(drawremake::Stage::Paper), true);
+        printStage("total", telemetry.stats(drawremake::Stage::Total), false);
+        std::cout << "  }\n}\n";
+        return summary.frames_read > 0 ? 0 : 1;
+    } catch (const std::exception& error) {
+        std::cerr << "erro: " << error.what() << '\n';
+        return 1;
+    }
+}

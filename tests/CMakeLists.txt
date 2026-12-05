@@ -1,10 +1,12 @@
 find_package(GTest REQUIRED)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
 add_executable(drawremake_unit_tests
     unit/test_frame_sources.cpp
     unit/test_homography.cpp
     unit/test_jsonl.cpp
     unit/test_paper_tracker.cpp
+    unit/test_replay_pipeline.cpp
     unit/test_telemetry.cpp
 )
 
@@ -21,3 +23,16 @@ target_compile_features(drawremake_unit_tests PRIVATE cxx_std_20)
 
 include(GoogleTest)
 gtest_discover_tests(drawremake_unit_tests)
+
+add_test(
+    NAME replay_cli_golden
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/golden/replay_cli_test.py
+            --exe $<TARGET_FILE:drawremake_replay>
+            --workdir ${CMAKE_CURRENT_BINARY_DIR}/golden-work
+)
+
+add_test(
+    NAME perf_cli_smoke
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/perf/perf_cli_test.py
+            --exe $<TARGET_FILE:drawremake_perf>
+)

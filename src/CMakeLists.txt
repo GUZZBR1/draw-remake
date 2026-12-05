@@ -1,5 +1,6 @@
 target_sources(drawremake_core
     PRIVATE
+        app/replay_pipeline.cpp
         capture/opencv_frame_adapter.cpp
         capture/synthetic_frame_source.cpp
         capture/video_file_frame_source.cpp
@@ -8,3 +9,9 @@ target_sources(drawremake_core
         paper/paper_tracker.cpp
         telemetry/telemetry.cpp
 )
+
+add_executable(drawremake_replay app/replay_main.cpp)
+target_link_libraries(drawremake_replay PRIVATE DrawRemake::core)
+
+add_executable(drawremake_perf app/perf_main.cpp)
+target_link_libraries(drawremake_perf PRIVATE DrawRemake::core)
