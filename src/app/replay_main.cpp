@@ -56,6 +56,8 @@ int main(int argc, char** argv) {
     bool track_pen = false;
     bool assisted_pen_tip = false;
     bool automatic_pen = true;
+    bool fixed_paper = false;
+    float paper_corners[8]{};
     float pen_tip_x = 0.0F;
     float pen_tip_y = 0.0F;
 
@@ -86,6 +88,11 @@ int main(int argc, char** argv) {
                 visual_contact = true;
             } else if (arg == "--visual-contact") {
                 visual_contact = true;
+            } else if (arg == "--paper-corners" && i + 8 < argc) {
+                fixed_paper = true;
+                for (int corner = 0; corner < 8; ++corner) {
+                    paper_corners[corner] = std::stof(argv[++i]);
+                }
             } else if (arg == "--track-pen") {
                 track_pen = true;
             } else if (arg == "--pen-tip" && i + 2 < argc) {
@@ -145,7 +152,15 @@ int main(int argc, char** argv) {
             output_stream = &output_file;
         }
 
-        drawremake::PaperTracker tracker;
+        drawremake::PaperTrackerConfig paper_config;
+        if (fixed_paper) {
+            drawremake::Quad corners{};
+            for (int corner = 0; corner < 4; ++corner) {
+                corners[corner] = {paper_corners[corner * 2], paper_corners[corner * 2 + 1]};
+            }
+            paper_config.fixed_corners_normalized = corners;
+        }
+        drawremake::PaperTracker tracker(paper_config);
         drawremake::Telemetry telemetry;
         drawremake::JsonlWriter writer(*output_stream);
         std::unique_ptr<drawremake::PenTracker> pen_tracker;

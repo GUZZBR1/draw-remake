@@ -29,6 +29,7 @@ struct PaperState {
 };
 
 struct PaperTrackerConfig {
+    std::optional<Quad> fixed_corners_normalized;
     int detection_width = 480;
     float min_area_fraction = 0.08F;
     int consecutive_detections_required = 3;

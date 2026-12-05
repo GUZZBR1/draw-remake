@@ -13,6 +13,7 @@ using drawremake::FramePacket;
 using drawremake::PaperState;
 using drawremake::PaperStatus;
 using drawremake::PaperTracker;
+using drawremake::PaperTrackerConfig;
 using drawremake::PixelFormat;
 using drawremake::Point2f;
 using drawremake::Quad;
@@ -114,6 +115,26 @@ TEST(PaperTrackerTest, DegradesBrieflyThenLosesPaperWhenDetectionDisappears) {
     }
     EXPECT_EQ(state.status, PaperStatus::Lost);
     EXPECT_FALSE(state.image_to_normalized.has_value());
+}
+
+TEST(PaperTrackerTest, FixedCornersOverrideDetection) {
+    SyntheticSceneSpec spec;
+    spec.frame_count = 2;
+    SyntheticFrameSource source(spec);
+    const auto frame = source.next();
+    ASSERT_TRUE(frame.has_value());
+
+    PaperTrackerConfig config;
+    config.fixed_corners_normalized = Quad{{{0.2F, 0.2F}, {0.8F, 0.2F}, {0.8F, 0.8F}, {0.2F, 0.8F}}};
+    PaperTracker tracker(config);
+    const auto state = tracker.update(*frame);
+
+    EXPECT_EQ(state.status, PaperStatus::Locked);
+    EXPECT_NEAR(state.confidence, 1.0F, 1.0e-5F);
+    ASSERT_TRUE(state.image_to_normalized.has_value());
+    const auto center = state.image_to_normalized->apply({0.5F * (frame->width - 1), 0.5F * (frame->height - 1)});
+    EXPECT_NEAR(center.x, 0.5F, 0.02F);
+    EXPECT_NEAR(center.y, 0.5F, 0.02F);
 }
 
 }  // namespace

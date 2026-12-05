@@ -247,6 +247,22 @@ PaperState PaperTracker::update(const FramePacket& frame) {
     state.sequence = frame.sequence;
     state.timestamp_ns = frame.timestamp_ns;
 
+    if (config_.fixed_corners_normalized.has_value() && frame.isValid()) {
+        Quad corners = *config_.fixed_corners_normalized;
+        for (auto& corner : corners) {
+            corner.x *= static_cast<float>(frame.width - 1);
+            corner.y *= static_cast<float>(frame.height - 1);
+        }
+        auto homography = Homography::fromPointCorrespondences(corners, normalizedPaperCorners());
+        if (homography.has_value()) {
+            state.corners_image = corners;
+            state.image_to_normalized = homography;
+            state.confidence = 1.0F;
+            state.status = PaperStatus::Locked;
+            return state;
+        }
+    }
+
     const Detection detection = detectPaper(frame, config_);
     if (detection.area_fraction > 0.0) {
         Quad corners = detection.corners;
