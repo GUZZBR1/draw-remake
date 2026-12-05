@@ -23,6 +23,7 @@ struct ContactFeatures {
     TimestampNs timestamp_ns = 0;
     bool pen_visible = false;
     float touch_score = 0.0F;
+    float new_ink_score = 0.0F;
     float evidence_confidence = 0.0F;
 };
 

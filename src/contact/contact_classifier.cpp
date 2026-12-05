@@ -64,7 +64,7 @@ ContactAssessment ContactClassifier::update(const ContactFeatures& features) {
                                         ? score
                                         : state_ == ContactState::Hover ? 1.0F - score : 0.35F;
     assessment.state = state_;
-    assessment.touch_probability = touch_probability_;
+    assessment.touch_probability = std::max(touch_probability_, features.new_ink_score * 0.4F);
     assessment.confidence = evidence_confidence * (0.55F + 0.45F * std::clamp(evidence_strength, 0.0F, 1.0F));
     assessment.touch_committed = state_ == ContactState::Touch;
     return assessment;

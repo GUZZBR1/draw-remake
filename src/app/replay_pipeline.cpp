@@ -28,14 +28,6 @@ void paceRealtimeFrame(const FramePacket& frame,
     }
 }
 
-std::uint64_t committedInkPoints(const InkEngine& ink) {
-    std::uint64_t count = 0;
-    for (const auto& stroke : ink.strokes()) {
-        count += stroke.points.size();
-    }
-    return count;
-}
-
 }  // namespace
 
 ReplaySummary runReplay(FrameSource& source,
@@ -139,12 +131,17 @@ ReplaySummary runReplay(FrameSource& source,
         }
 
         if (pen_observation.has_value() && contact_assessment.has_value() && modules.ink != nullptr) {
-            const std::uint64_t before = committedInkPoints(*modules.ink);
+            std::vector<InkEvent> events;
             {
                 const auto ink_measurement = telemetry.measure(Stage::Ink);
-                modules.ink->update(*pen_observation, *contact_assessment);
+                events = modules.ink->update(*pen_observation, *contact_assessment);
             }
-            summary.ink_points_committed += committedInkPoints(*modules.ink) - before;
+            for (const auto& event : events) {
+                if (event.kind == InkEventKind::PointCommitted) {
+                    ++summary.ink_points_committed;
+                }
+                output.writeInkEvent(event);
+            }
         }
     }
 

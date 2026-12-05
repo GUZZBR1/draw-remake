@@ -15,28 +15,34 @@ float normalizedDistance(const Point2f& a, const Point2f& b) {
 
 }  // namespace
 
-void InkEngine::update(const PenObservation& pen, const ContactAssessment& contact) {
+std::vector<InkEvent> InkEngine::update(const PenObservation& pen, const ContactAssessment& contact) {
+    std::vector<InkEvent> events;
     const bool drawable = contact.touch_committed && contact.state == ContactState::Touch &&
                           contact.confidence >= config_.min_contact_confidence && pen.tip_visible &&
                           pen.status == PenTrackingState::Tracking && pen.confidence >= config_.min_pen_confidence &&
                           pen.tip_normalized.has_value() && insidePaper(*pen.tip_normalized);
     if (!drawable) {
-        endActiveStroke();
-        return;
+        if (!strokes_.empty() && strokes_.back().active) {
+            strokes_.back().active = false;
+            events.push_back({InkEventKind::StrokeEnded, strokes_.back().id, pen.sequence, pen.timestamp_ns, {}});
+        }
+        return events;
     }
 
     if (strokes_.empty() || !strokes_.back().active) {
         InkStroke stroke;
         stroke.id = next_stroke_id_++;
         stroke.active = true;
+        const std::uint64_t id = stroke.id;
         strokes_.push_back(std::move(stroke));
+        events.push_back({InkEventKind::StrokeStarted, id, pen.sequence, pen.timestamp_ns, {}});
     }
 
     InkStroke& active = strokes_.back();
     if (!active.points.empty() &&
         normalizedDistance(active.points.back().position_normalized, *pen.tip_normalized) <
             config_.min_point_spacing_normalized) {
-        return;
+        return events;
     }
 
     InkPoint point;
@@ -44,6 +50,8 @@ void InkEngine::update(const PenObservation& pen, const ContactAssessment& conta
     point.timestamp_ns = pen.timestamp_ns;
     point.confidence = pen.confidence * contact.confidence;
     active.points.push_back(point);
+    events.push_back({InkEventKind::PointCommitted, active.id, pen.sequence, pen.timestamp_ns, point});
+    return events;
 }
 
 void InkEngine::endActiveStroke() {

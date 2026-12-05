@@ -16,6 +16,20 @@ struct InkPoint {
     float confidence = 0.0F;
 };
 
+enum class InkEventKind {
+    StrokeStarted,
+    PointCommitted,
+    StrokeEnded,
+};
+
+struct InkEvent {
+    InkEventKind kind = InkEventKind::PointCommitted;
+    std::uint64_t stroke_id = 0;
+    std::uint64_t sequence = 0;
+    TimestampNs timestamp_ns = 0;
+    InkPoint point{};
+};
+
 struct InkStroke {
     std::uint64_t id = 0;
     std::vector<InkPoint> points;
@@ -33,7 +47,7 @@ public:
     InkEngine() = default;
     explicit InkEngine(InkEngineConfig config) : config_(config) {}
 
-    void update(const PenObservation& pen, const ContactAssessment& contact);
+    [[nodiscard]] std::vector<InkEvent> update(const PenObservation& pen, const ContactAssessment& contact);
     [[nodiscard]] const std::vector<InkStroke>& strokes() const { return strokes_; }
     void clear();
 

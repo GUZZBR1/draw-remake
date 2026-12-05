@@ -66,6 +66,32 @@ void JsonlWriter::writeContactAssessment(const ContactAssessment& assessment) {
     writeRawLine(line.str());
 }
 
+void JsonlWriter::writeInkEvent(const InkEvent& event) {
+    std::string_view kind = "unknown";
+    switch (event.kind) {
+        case InkEventKind::StrokeStarted:
+            kind = "stroke_started";
+            break;
+        case InkEventKind::PointCommitted:
+            kind = "point_committed";
+            break;
+        case InkEventKind::StrokeEnded:
+            kind = "stroke_ended";
+            break;
+    }
+    std::ostringstream line;
+    line << std::fixed << std::setprecision(6);
+    line << "{\"type\":\"ink\",\"event\":\"" << kind << "\",\"sequence\":" << event.sequence
+         << ",\"timestamp_ns\":" << event.timestamp_ns << ",\"stroke_id\":" << event.stroke_id;
+    if (event.kind == InkEventKind::PointCommitted) {
+        line << ",\"position_normalized\":[" << static_cast<double>(event.point.position_normalized.x) << ','
+             << static_cast<double>(event.point.position_normalized.y) << "]"
+             << ",\"confidence\":" << static_cast<double>(event.point.confidence);
+    }
+    line << "}\n";
+    writeRawLine(line.str());
+}
+
 void JsonlWriter::writeRawLine(std::string_view line) {
     (*output_) << line;
     if (!line.empty() && line.back() != '\n') {

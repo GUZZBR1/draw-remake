@@ -83,7 +83,7 @@ TEST(ReplayPipelineTest, EmitsPenObservationsWhenTrackerIsProvided) {
     EXPECT_EQ(telemetry.stats(Stage::Tracking).count, 5U);
 }
 
-TEST(ReplayPipelineTest, EmitsContactAndCommitsInkFromVisualEvidence) {
+TEST(ReplayPipelineTest, InkOnlyEvidenceDoesNotCommitInk) {
     SyntheticSceneSpec spec;
     spec.frame_count = 6;
     spec.pen_enabled = true;
@@ -110,10 +110,10 @@ TEST(ReplayPipelineTest, EmitsContactAndCommitsInkFromVisualEvidence) {
     const auto summary = runReplay(source, paper_tracker, telemetry, writer, options, modules);
 
     EXPECT_EQ(summary.pen_tracking, 6U);
-    EXPECT_GT(summary.contact_touch, 0U);
-    EXPECT_GT(summary.ink_points_committed, 0U);
+    EXPECT_EQ(summary.contact_touch, 0U);
+    EXPECT_EQ(summary.ink_points_committed, 0U);
     EXPECT_NE(output.str().find("\"type\":\"contact\""), std::string::npos);
-    EXPECT_FALSE(ink.strokes().empty());
+    EXPECT_TRUE(ink.strokes().empty());
     EXPECT_EQ(telemetry.stats(Stage::Contact).count, 6U);
 }
 

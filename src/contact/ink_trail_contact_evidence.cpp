@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <opencv2/imgproc.hpp>
+#include <cstring>
 
 namespace drawremake {
 namespace {
@@ -46,6 +47,9 @@ void InkTrailContactEvidenceExtractor::reset() {
     previous_tip_image_.reset();
     last_direction_ = {1.0F, 0.0F};
     has_direction_ = false;
+    previous_gray_.clear();
+    previous_width_ = 0;
+    previous_height_ = 0;
 }
 
 ContactFeatures InkTrailContactEvidenceExtractor::extract(const FramePacket& frame, const PenObservation& pen) {
@@ -56,6 +60,7 @@ ContactFeatures InkTrailContactEvidenceExtractor::extract(const FramePacket& fra
     if (!features.pen_visible || !frame.isValid()) {
         previous_tip_image_.reset();
         has_direction_ = false;
+        novelty_memory_ = 0.0F;
         return features;
     }
 
@@ -81,6 +86,7 @@ ContactFeatures InkTrailContactEvidenceExtractor::extract(const FramePacket& fra
     int dark_samples = 0;
     int valid_samples = 0;
     float darkness_sum = 0.0F;
+    float maximum_novelty = 0.0F;
     for (int index = 0; index < std::max(1, config_.sample_count); ++index) {
         const float distance = config_.first_trailing_distance_px +
                                static_cast<float>(index) * config_.trailing_spacing_px;
@@ -91,12 +97,19 @@ ContactFeatures InkTrailContactEvidenceExtractor::extract(const FramePacket& fra
         }
         ++valid_samples;
         const float minimum = minimumIntensityNear(gray, sample, std::max(0, config_.sample_radius_px));
-        if (minimum <= config_.dark_threshold) {
+        float previous_minimum = 255.0F;
+        if (!previous_gray_.empty() && previous_width_ == gray.cols && previous_height_ == gray.rows) {
+            const cv::Mat previous(previous_height_, previous_width_, CV_8UC1,
+                                   const_cast<unsigned char*>(previous_gray_.data()));
+            previous_minimum = minimumIntensityNear(previous, sample, std::max(0, config_.sample_radius_px));
+        }
+        const float intensity_drop = previous_minimum - minimum;
+        const float novelty = std::clamp((intensity_drop - 60.0F) / 120.0F, 0.0F, 1.0F);
+        if (minimum <= config_.dark_threshold && novelty > 0.0F) {
             ++dark_samples;
         }
-        darkness_sum += std::clamp((config_.light_threshold - minimum) /
-                                       std::max(1.0F, config_.light_threshold - config_.dark_threshold),
-                                   0.0F, 1.0F);
+        darkness_sum += novelty;
+        maximum_novelty = std::max(maximum_novelty, novelty);
     }
 
     if (valid_samples == 0) {
@@ -105,9 +118,21 @@ ContactFeatures InkTrailContactEvidenceExtractor::extract(const FramePacket& fra
         return features;
     }
 
+    previous_width_ = gray.cols;
+    previous_height_ = gray.rows;
+    previous_gray_.resize(static_cast<std::size_t>(gray.cols) * static_cast<std::size_t>(gray.rows));
+    for (int y = 0; y < gray.rows; ++y) {
+        std::memcpy(previous_gray_.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(gray.cols),
+                    gray.ptr<unsigned char>(y), static_cast<std::size_t>(gray.cols));
+    }
+
     const float dark_ratio = static_cast<float>(dark_samples) / static_cast<float>(valid_samples);
     const float mean_darkness = darkness_sum / static_cast<float>(valid_samples);
-    features.touch_score = std::clamp(0.65F * dark_ratio + 0.35F * mean_darkness, 0.0F, 1.0F);
+    const float instantaneous_novelty = std::clamp(0.65F * dark_ratio + 0.35F * maximum_novelty, 0.0F, 1.0F);
+    novelty_memory_ = std::max(instantaneous_novelty, novelty_memory_ * 0.94F);
+    (void)mean_darkness;
+    features.touch_score = 0.0F;
+    features.new_ink_score = novelty_memory_;
     features.evidence_confidence = std::clamp(0.25F + 0.55F * static_cast<float>(valid_samples) /
                                                         static_cast<float>(std::max(1, config_.sample_count)),
                                               0.0F, 0.8F);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 #include "capture/frame_source.hpp"
 #include "core/geometry.hpp"
@@ -19,6 +20,7 @@ struct SyntheticSceneSpec {
     Point2f pen_end_normalized{0.62F, 0.58F};
     bool pen_contact_enabled = false;
     bool ink_enabled = false;
+    bool preexisting_mark_enabled = false;
 };
 
 class SyntheticFrameSource final : public FrameSource {
@@ -30,6 +32,9 @@ public:
 private:
     SyntheticSceneSpec spec_;
     std::uint64_t next_sequence_ = 0;
+    std::vector<unsigned char> ink_texture_;
+    int ink_texture_width_ = 0;
+    int ink_texture_height_ = 0;
 };
 
 }  // namespace drawremake

@@ -34,15 +34,51 @@ Point2f penPositionAt(const SyntheticSceneSpec& spec, std::uint64_t sequence) {
             spec.pen_start_normalized.y + t * (spec.pen_end_normalized.y - spec.pen_start_normalized.y)};
 }
 
-void drawSyntheticInk(cv::Mat& image, const SyntheticSceneSpec& spec, std::uint64_t sequence) {
-    if (!spec.ink_enabled || !spec.pen_contact_enabled) {
+cv::Mat paperTextureToImageTransform(const SyntheticSceneSpec& spec, std::uint64_t sequence, const int texture_width,
+                                     const int texture_height) {
+    const float drift_x = spec.drift_per_frame_normalized.x * static_cast<float>(sequence);
+    const float drift_y = spec.drift_per_frame_normalized.y * static_cast<float>(sequence);
+    std::vector<cv::Point2f> source = {{0.0F, 0.0F},
+                                       {static_cast<float>(texture_width - 1), 0.0F},
+                                       {static_cast<float>(texture_width - 1), static_cast<float>(texture_height - 1)},
+                                       {0.0F, static_cast<float>(texture_height - 1)}};
+    std::vector<cv::Point2f> destination;
+    destination.reserve(4);
+    for (const auto& normalized : spec.paper_corners_normalized) {
+        destination.emplace_back((normalized.x + drift_x) * static_cast<float>(spec.width - 1),
+                                 (normalized.y + drift_y) * static_cast<float>(spec.height - 1));
+    }
+    return cv::getPerspectiveTransform(source, destination);
+}
+
+void appendSyntheticInkSegment(std::vector<unsigned char>& texture_pixels, const int texture_width,
+                               const int texture_height, const SyntheticSceneSpec& spec, std::uint64_t sequence) {
+    cv::Mat texture(texture_height, texture_width, CV_8UC1, texture_pixels.data());
+    const float tx = static_cast<float>(texture.cols - 1);
+    const float ty = static_cast<float>(texture.rows - 1);
+    const Point2f current = penPositionAt(spec, sequence);
+    const cv::Point2f to(current.x * tx, current.y * ty);
+    if (sequence == 0) {
+        cv::circle(texture, to, 1, cv::Scalar(255), cv::FILLED, cv::LINE_AA);
         return;
     }
-    for (std::uint64_t earlier = 1; earlier <= sequence; ++earlier) {
-        const cv::Point2f from = paperNormalizedToImage(spec, earlier - 1, penPositionAt(spec, earlier - 1));
-        const cv::Point2f to = paperNormalizedToImage(spec, earlier, penPositionAt(spec, earlier));
-        cv::line(image, from, to, cv::Scalar(28, 28, 32), 2, cv::LINE_AA);
+    const Point2f previous = penPositionAt(spec, sequence - 1);
+    const cv::Point2f from(previous.x * tx, previous.y * ty);
+    cv::line(texture, from, to, cv::Scalar(255), 3, cv::LINE_AA);
+}
+
+void renderSyntheticInkTexture(cv::Mat& image, const std::vector<unsigned char>& texture_pixels, const int texture_width,
+                               const int texture_height, const SyntheticSceneSpec& spec, std::uint64_t sequence) {
+    if (texture_pixels.empty()) {
+        return;
     }
+    const cv::Mat texture(texture_height, texture_width, CV_8UC1, const_cast<unsigned char*>(texture_pixels.data()));
+    const cv::Mat transform = paperTextureToImageTransform(spec, sequence, texture_width, texture_height);
+    cv::Mat warped;
+    cv::warpPerspective(texture, warped, transform, image.size(), cv::INTER_LINEAR, cv::BORDER_CONSTANT, 0);
+    cv::Mat mask;
+    cv::threshold(warped, mask, 20.0, 255.0, cv::THRESH_BINARY);
+    image.setTo(cv::Scalar(28, 28, 32), mask);
 }
 
 void drawSyntheticPen(cv::Mat& image, const SyntheticSceneSpec& spec, std::uint64_t sequence) {
@@ -55,7 +91,13 @@ void drawSyntheticPen(cv::Mat& image, const SyntheticSceneSpec& spec, std::uint6
 
 }  // namespace
 
-SyntheticFrameSource::SyntheticFrameSource(SyntheticSceneSpec spec) : spec_(spec) {}
+SyntheticFrameSource::SyntheticFrameSource(SyntheticSceneSpec spec) : spec_(spec) {
+    if (spec_.ink_enabled) {
+        ink_texture_width_ = 420;
+        ink_texture_height_ = 594;
+        ink_texture_.assign(static_cast<std::size_t>(ink_texture_width_) * static_cast<std::size_t>(ink_texture_height_), 0);
+    }
+}
 
 std::optional<FramePacket> SyntheticFrameSource::next() {
     if (next_sequence_ >= static_cast<std::uint64_t>(spec_.frame_count) || spec_.width <= 0 || spec_.height <= 0 ||
@@ -84,8 +126,16 @@ std::optional<FramePacket> SyntheticFrameSource::next() {
 
     cv::fillConvexPoly(image, polygon, cv::Scalar(238, 241, 244), cv::LINE_AA);
     cv::polylines(image, polygon, true, cv::Scalar(80, 90, 100), 2, cv::LINE_AA);
+    if (spec_.preexisting_mark_enabled) {
+        const cv::Point2f from = paperNormalizedToImage(spec_, next_sequence_, spec_.pen_start_normalized);
+        const cv::Point2f to = paperNormalizedToImage(spec_, next_sequence_, spec_.pen_end_normalized);
+        cv::line(image, from, to, cv::Scalar(28, 28, 32), 2, cv::LINE_AA);
+    }
     if (spec_.pen_enabled) {
-        drawSyntheticInk(image, spec_, next_sequence_);
+        if (spec_.ink_enabled && spec_.pen_contact_enabled) {
+            appendSyntheticInkSegment(ink_texture_, ink_texture_width_, ink_texture_height_, spec_, next_sequence_);
+            renderSyntheticInkTexture(image, ink_texture_, ink_texture_width_, ink_texture_height_, spec_, next_sequence_);
+        }
         drawSyntheticPen(image, spec_, next_sequence_);
     }
 

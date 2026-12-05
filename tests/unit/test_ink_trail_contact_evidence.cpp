@@ -20,12 +20,13 @@ struct ReplayResult {
     bool visible = false;
 };
 
-ReplayResult replayEvidence(bool ink_enabled) {
+ReplayResult replayEvidence(bool ink_enabled, bool preexisting_mark = false) {
     SyntheticSceneSpec spec;
     spec.frame_count = 8;
     spec.pen_enabled = true;
     spec.pen_contact_enabled = true;
     spec.ink_enabled = ink_enabled;
+    spec.preexisting_mark_enabled = preexisting_mark;
     SyntheticFrameSource source(spec);
     PaperTracker paper_tracker;
     PenTrackerConfig pen_config;
@@ -38,7 +39,7 @@ ReplayResult replayEvidence(bool ink_enabled) {
         const auto paper = paper_tracker.update(*frame);
         const auto pen = pen_tracker.update(*frame, paper);
         const auto evidence = extractor.extract(*frame, pen);
-        result.last_score = evidence.touch_score;
+        result.last_score = evidence.new_ink_score;
         result.last_confidence = evidence.evidence_confidence;
         result.visible = evidence.pen_visible;
     }
@@ -56,6 +57,12 @@ TEST(InkTrailContactEvidenceTest, DoesNotInventInkWhenContactIsAbsent) {
     const auto result = replayEvidence(false);
     EXPECT_TRUE(result.visible);
     EXPECT_LT(result.last_score, 0.35F);
+}
+
+TEST(InkTrailContactEvidenceTest, IgnoresPreexistingDarkMarksBehindHoveringPen) {
+    const auto result = replayEvidence(false, true);
+    EXPECT_TRUE(result.visible);
+    EXPECT_LT(result.last_score, 0.55F);
 }
 
 }  // namespace
