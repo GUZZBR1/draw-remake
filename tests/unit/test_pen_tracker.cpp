@@ -4,6 +4,7 @@
 
 #include "capture/synthetic_frame_source.hpp"
 #include "paper/paper_tracker.hpp"
+#include "tracking/pen_detector.hpp"
 #include "tracking/pen_tracker.hpp"
 
 namespace {
@@ -73,6 +74,100 @@ TEST(PenTrackerTest, TracksMovingSyntheticPenWithSmallNormalizedError) {
     ASSERT_TRUE(last.tip_normalized.has_value());
     EXPECT_NEAR(last.tip_normalized->x, expected.x, 0.035F);
     EXPECT_NEAR(last.tip_normalized->y, expected.y, 0.035F);
+}
+
+TEST(SimplePenDetectorTest, DetectsSyntheticPenTipWithoutAssistance) {
+    SyntheticSceneSpec spec;
+    spec.frame_count = 2;
+    spec.pen_enabled = true;
+    SyntheticFrameSource source(spec);
+    const auto frame = source.next();
+    ASSERT_TRUE(frame.has_value());
+
+    PaperTracker paper_tracker;
+    const auto paper = paper_tracker.update(*frame);
+    drawremake::SimplePenDetector detector;
+    const auto detection = detector.detect(*frame, paper);
+
+    ASSERT_TRUE(detection.has_value());
+    const auto normalized_to_image = paper.image_to_normalized->inverted();
+    ASSERT_TRUE(normalized_to_image.has_value());
+    const auto expected_tip = normalized_to_image->apply(spec.pen_start_normalized);
+    EXPECT_NEAR(detection->tip_image.x, expected_tip.x, 5.0F);
+    EXPECT_NEAR(detection->tip_image.y, expected_tip.y, 5.0F);
+    EXPECT_GT(detection->confidence, 0.55F);
+    EXPECT_GT(detection->length_px, 45.0F);
+}
+
+TEST(SimplePenDetectorTest, DoesNotDetectBlankPaper) {
+    SyntheticSceneSpec spec;
+    spec.frame_count = 2;
+    spec.pen_enabled = false;
+    SyntheticFrameSource source(spec);
+    const auto frame = source.next();
+    ASSERT_TRUE(frame.has_value());
+
+    PaperTracker paper_tracker;
+    const auto paper = paper_tracker.update(*frame);
+    drawremake::SimplePenDetector detector;
+    EXPECT_FALSE(detector.detect(*frame, paper).has_value());
+}
+
+TEST(PenTrackerTest, AutomaticallyAcquiresAndTracksMovingSyntheticPen) {
+    SyntheticSceneSpec spec;
+    spec.frame_count = 12;
+    spec.pen_enabled = true;
+    spec.pen_start_normalized = {0.30F, 0.32F};
+    spec.pen_end_normalized = {0.62F, 0.57F};
+    SyntheticFrameSource source(spec);
+
+    PaperTracker paper_tracker;
+    PenTrackerConfig config;
+    config.assisted_tip_normalized.reset();
+    config.automatic_acquisition = true;
+    PenTracker tracker(config);
+    drawremake::PenObservation first;
+    drawremake::PenObservation last;
+    bool first_update = true;
+
+    while (const auto frame = source.next()) {
+        const auto paper = paper_tracker.update(*frame);
+        const auto observation = tracker.update(*frame, paper);
+        if (first_update) {
+            first = observation;
+            first_update = false;
+        }
+        last = observation;
+    }
+
+    const Point2f expected = expectedPenPosition(spec, static_cast<std::uint64_t>(spec.frame_count - 1));
+    EXPECT_EQ(first.status, PenTrackingState::Acquiring);
+    EXPECT_TRUE(first.tip_visible);
+    EXPECT_EQ(last.status, PenTrackingState::Tracking);
+    EXPECT_TRUE(last.tip_visible);
+    ASSERT_TRUE(last.tip_normalized.has_value());
+    EXPECT_NEAR(last.tip_normalized->x, expected.x, 0.045F);
+    EXPECT_NEAR(last.tip_normalized->y, expected.y, 0.045F);
+}
+
+TEST(PenTrackerTest, RemainsLostWhenAutomaticAcquisitionFindsNoPen) {
+    SyntheticSceneSpec spec;
+    spec.frame_count = 2;
+    spec.pen_enabled = false;
+    SyntheticFrameSource source(spec);
+    const auto frame = source.next();
+    ASSERT_TRUE(frame.has_value());
+
+    PaperTracker paper_tracker;
+    const auto paper = paper_tracker.update(*frame);
+    PenTrackerConfig config;
+    config.assisted_tip_normalized.reset();
+    config.automatic_acquisition = true;
+    PenTracker tracker(config);
+    const auto observation = tracker.update(*frame, paper);
+
+    EXPECT_EQ(observation.status, PenTrackingState::Lost);
+    EXPECT_FALSE(observation.tip_visible);
 }
 
 TEST(PenTrackerTest, CoastsWithoutVisibilityThenBecomesLost) {

@@ -47,7 +47,8 @@ pen_lines = pen_output.read_text().splitlines()
 assert len(pen_lines) == 12, f'esperava 12 linhas com caneta, obteve {len(pen_lines)}'
 pen_records = [json.loads(line) for line in pen_lines if json.loads(line)['type'] == 'pen']
 assert len(pen_records) == 6
-assert all(record['status'] == 'tracking' for record in pen_records)
+assert pen_records[0]['status'] == 'acquiring'
+assert all(record['status'] == 'tracking' for record in pen_records[1:])
 assert all(record['tip_visible'] for record in pen_records)
 assert all(record['tip_normalized'] is not None for record in pen_records)
 

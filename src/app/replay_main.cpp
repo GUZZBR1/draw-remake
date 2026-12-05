@@ -50,6 +50,8 @@ int main(int argc, char** argv) {
     bool synthetic_ink = false;
     bool visual_contact = false;
     bool track_pen = false;
+    bool assisted_pen_tip = false;
+    bool automatic_pen = true;
     float pen_tip_x = 0.0F;
     float pen_tip_y = 0.0F;
 
@@ -74,10 +76,15 @@ int main(int argc, char** argv) {
                 visual_contact = true;
             } else if (arg == "--visual-contact") {
                 visual_contact = true;
+            } else if (arg == "--track-pen") {
+                track_pen = true;
             } else if (arg == "--pen-tip" && i + 2 < argc) {
                 pen_tip_x = std::stof(argv[++i]);
                 pen_tip_y = std::stof(argv[++i]);
                 track_pen = true;
+                assisted_pen_tip = true;
+            } else if (arg == "--no-auto-pen") {
+                automatic_pen = false;
             } else if (arg == "--realtime") {
                 realtime = true;
             } else if (arg == "--help") {
@@ -107,9 +114,7 @@ int main(int argc, char** argv) {
             spec.pen_contact_enabled = synthetic_ink;
             spec.ink_enabled = synthetic_ink;
             spec.shadow_enabled = synthetic_ink;
-            if (synthetic_pen && !track_pen) {
-                pen_tip_x = spec.pen_start_normalized.x;
-                pen_tip_y = spec.pen_start_normalized.y;
+            if (synthetic_pen) {
                 track_pen = true;
             }
             source = std::make_unique<drawremake::SyntheticFrameSource>(spec);
@@ -134,7 +139,10 @@ int main(int argc, char** argv) {
         std::unique_ptr<drawremake::PenTracker> pen_tracker;
         if (track_pen) {
             drawremake::PenTrackerConfig pen_config;
-            pen_config.assisted_tip_normalized = drawremake::Point2f{pen_tip_x, pen_tip_y};
+            if (assisted_pen_tip) {
+                pen_config.assisted_tip_normalized = drawremake::Point2f{pen_tip_x, pen_tip_y};
+            }
+            pen_config.automatic_acquisition = automatic_pen && !assisted_pen_tip;
             pen_tracker = std::make_unique<drawremake::PenTracker>(pen_config);
         }
         drawremake::ShadowContactEvidenceExtractor shadow_evidence;

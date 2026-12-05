@@ -9,6 +9,7 @@
 #include "core/geometry.hpp"
 #include "paper/paper_tracker.hpp"
 #include "tracking/one_euro_filter.hpp"
+#include "tracking/pen_detector.hpp"
 
 namespace drawremake {
 
@@ -36,6 +37,7 @@ struct PenObservation {
 
 struct PenTrackerConfig {
     std::optional<Point2f> assisted_tip_normalized;
+    bool automatic_acquisition = true;
     int template_radius = 18;
     int search_radius = 32;
     float min_match_score = 0.45F;
@@ -68,6 +70,7 @@ private:
     TimestampNs last_timestamp_ns_ = 0;
     int coast_frames_ = 0;
     OneEuroPointFilter output_filter_;
+    SimplePenDetector detector_;
 };
 
 }  // namespace drawremake

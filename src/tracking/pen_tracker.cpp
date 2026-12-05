@@ -177,35 +177,57 @@ PenObservation PenTracker::update(const FramePacket& frame, const PaperState& pa
 
     const cv::Mat gray = grayImage(frame);
     if (!initialized_) {
-        if (!config_.assisted_tip_normalized.has_value() || !paper.image_to_normalized.has_value()) {
-            return observation;
-        }
-        const auto normalized_to_image = paper.image_to_normalized->inverted();
-        if (!normalized_to_image.has_value()) {
+        if (!paper.image_to_normalized.has_value()) {
             return observation;
         }
 
-        const Point2f initial_tip = normalized_to_image->apply(*config_.assisted_tip_normalized);
-        if (!extractTemplate(gray, initial_tip, config_.template_radius, config_.min_template_stddev, template_pixels_,
+        std::optional<Point2f> initial_tip;
+        std::optional<Point2f> initial_normalized;
+        bool automatically_acquired = false;
+        float acquisition_confidence = 0.65F;
+        if (config_.assisted_tip_normalized.has_value()) {
+            const auto normalized_to_image = paper.image_to_normalized->inverted();
+            if (!normalized_to_image.has_value()) {
+                return observation;
+            }
+            initial_tip = normalized_to_image->apply(*config_.assisted_tip_normalized);
+            initial_normalized = config_.assisted_tip_normalized;
+        } else if (config_.automatic_acquisition) {
+            const auto detection = detector_.detect(frame, paper);
+            if (!detection.has_value()) {
+                observation.status = PenTrackingState::Lost;
+                return observation;
+            }
+            initial_tip = detection->tip_image;
+            initial_normalized = normalizedFromImage(paper, detection->tip_image);
+            automatically_acquired = true;
+            acquisition_confidence = detection->confidence;
+        } else {
+            return observation;
+        }
+
+        if (!initial_tip.has_value() ||
+            !extractTemplate(gray, *initial_tip, config_.template_radius, config_.min_template_stddev, template_pixels_,
                              template_width_, template_height_)) {
+            observation.status = automatically_acquired ? PenTrackingState::Acquiring : PenTrackingState::Lost;
             return observation;
         }
 
         initialized_ = true;
         coast_frames_ = 0;
-        last_tip_image_ = initial_tip;
+        last_tip_image_ = *initial_tip;
         velocity_px_per_second_ = {};
         last_timestamp_ns_ = frame.timestamp_ns;
 
-        observation.status = PenTrackingState::Tracking;
+        observation.status = automatically_acquired ? PenTrackingState::Acquiring : PenTrackingState::Tracking;
         output_filter_.reset();
-        const Point2f filtered_initial = output_filter_.filter(initial_tip, 1.0 / 60.0);
+        const Point2f filtered_initial = output_filter_.filter(*initial_tip, 1.0 / 60.0);
         observation.tip_image = filtered_initial;
-        observation.tip_image_raw = initial_tip;
-        observation.tip_normalized = config_.assisted_tip_normalized;
+        observation.tip_image_raw = *initial_tip;
+        observation.tip_normalized = initial_normalized;
         observation.tip_visible = true;
-        observation.confidence = 0.65F;
-        observation.template_match_score = 1.0F;
+        observation.confidence = acquisition_confidence;
+        observation.template_match_score = automatically_acquired ? 0.0F : 1.0F;
         return observation;
     }
 

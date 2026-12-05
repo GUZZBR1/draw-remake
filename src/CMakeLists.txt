@@ -13,6 +13,7 @@ target_sources(drawremake_core
         ink/ink_engine.cpp
         paper/paper_tracker.cpp
         telemetry/telemetry.cpp
+        tracking/pen_detector.cpp
         tracking/pen_tracker.cpp
 )
 

@@ -44,6 +44,7 @@ int main(int argc, char** argv) {
     int height = 480;
     std::string input_path;
     bool track_pen = false;
+    bool assisted_pen_tip = false;
     bool visual_contact = false;
     float pen_tip_x = 0.0F;
     float pen_tip_y = 0.0F;
@@ -65,6 +66,7 @@ int main(int argc, char** argv) {
                 pen_tip_x = std::stof(argv[++i]);
                 pen_tip_y = std::stof(argv[++i]);
                 track_pen = true;
+                assisted_pen_tip = true;
             } else if (arg == "--help") {
                 printUsage(argv[0]);
                 return 0;
@@ -89,11 +91,7 @@ int main(int argc, char** argv) {
             spec.pen_contact_enabled = visual_contact;
             spec.ink_enabled = visual_contact;
             spec.shadow_enabled = visual_contact;
-            if (!track_pen) {
-                pen_tip_x = spec.pen_start_normalized.x;
-                pen_tip_y = spec.pen_start_normalized.y;
-                track_pen = true;
-            }
+            track_pen = true;
             source = std::make_unique<drawremake::SyntheticFrameSource>(spec);
         } else {
             source = std::make_unique<drawremake::VideoFileFrameSource>(input_path);
@@ -106,7 +104,9 @@ int main(int argc, char** argv) {
         std::unique_ptr<drawremake::PenTracker> pen_tracker;
         if (track_pen) {
             drawremake::PenTrackerConfig pen_config;
-            pen_config.assisted_tip_normalized = drawremake::Point2f{pen_tip_x, pen_tip_y};
+            if (assisted_pen_tip) {
+                pen_config.assisted_tip_normalized = drawremake::Point2f{pen_tip_x, pen_tip_y};
+            }
             pen_tracker = std::make_unique<drawremake::PenTracker>(pen_config);
         }
         drawremake::ShadowContactEvidenceExtractor shadow_evidence;
