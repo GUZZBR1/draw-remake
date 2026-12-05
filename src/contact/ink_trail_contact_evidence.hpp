@@ -20,6 +20,8 @@ struct InkTrailEvidenceConfig {
     float light_threshold = 205.0F;
     float min_direction_length_px = 1.0F;
     int reference_history_frames = 6;
+    float pen_mask_radius_px = 9.0F;
+    float pen_mask_length_px = 72.0F;
 };
 
 class InkTrailContactEvidenceExtractor final : public ContactEvidenceExtractor {

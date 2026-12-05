@@ -47,9 +47,11 @@ void JsonlWriter::writePenObservation(const PenObservation& observation) {
          << ",\"status\":\"" << escape(std::string(toString(observation.status))) << "\""
          << ",\"tip_visible\":" << (observation.tip_visible ? "true" : "false")
          << ",\"confidence\":" << static_cast<double>(observation.confidence)
-         << ",\"template_match_score\":" << static_cast<double>(observation.template_match_score);
+         << ",\"template_match_score\":" << static_cast<double>(observation.template_match_score)
+         << ",\"axis_confidence\":" << static_cast<double>(observation.axis_confidence);
     writeOptionalPoint(line, "tip_image", observation.tip_image);
     writeOptionalPoint(line, "tip_normalized", observation.tip_normalized);
+    writeOptionalPoint(line, "axis_image", observation.axis_image);
     line << "}\n";
     writeRawLine(line.str());
 }

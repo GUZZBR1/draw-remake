@@ -76,6 +76,25 @@ TEST(PenTrackerTest, TracksMovingSyntheticPenWithSmallNormalizedError) {
     EXPECT_NEAR(last.tip_normalized->y, expected.y, 0.035F);
 }
 
+TEST(PenTrackerTest, EstimatesPenAxisDirection) {
+    SyntheticSceneSpec spec;
+    spec.frame_count = 6;
+    spec.pen_enabled = true;
+    SyntheticFrameSource source(spec);
+    PaperTracker paper_tracker;
+    PenTracker tracker;
+    drawremake::PenObservation last;
+    while (const auto frame = source.next()) {
+        const auto paper = paper_tracker.update(*frame);
+        last = tracker.update(*frame, paper);
+    }
+
+    ASSERT_TRUE(last.axis_image.has_value());
+    const float dot = last.axis_image->x * 0.5580F + last.axis_image->y * -0.8299F;
+    EXPECT_GT(dot, 0.97F);
+    EXPECT_GT(last.axis_confidence, 0.4F);
+}
+
 TEST(SimplePenDetectorTest, DetectsSyntheticPenTipWithoutAssistance) {
     SyntheticSceneSpec spec;
     spec.frame_count = 2;

@@ -134,6 +134,148 @@ MatchResult matchTemplateInRoi(const cv::Mat& gray,
     return result;
 }
 
+
+struct AxisMeasurement {
+    bool valid = false;
+    Point2f axis{};
+    float confidence = 0.0F;
+};
+
+AxisMeasurement estimatePenAxis(const cv::Mat& gray,
+                                const Point2f& center,
+                                const int radius,
+                                const std::optional<Point2f>& prior_axis) {
+    AxisMeasurement result;
+    const int cx = static_cast<int>(std::lround(center.x));
+    const int cy = static_cast<int>(std::lround(center.y));
+    const int x0 = std::max(0, cx - radius);
+    const int y0 = std::max(0, cy - radius);
+    const int x1 = std::min(gray.cols - 1, cx + radius);
+    const int y1 = std::min(gray.rows - 1, cy + radius);
+    if (x1 <= x0 || y1 <= y0) {
+        return result;
+    }
+
+    double weight_sum = 0.0;
+    double mean_x = 0.0;
+    double mean_y = 0.0;
+    for (int y = y0; y <= y1; ++y) {
+        const auto* row = gray.ptr<unsigned char>(y);
+        for (int x = x0; x <= x1; ++x) {
+            const float dx = static_cast<float>(x) - center.x;
+            const float dy = static_cast<float>(y) - center.y;
+            const float distance = std::hypot(dx, dy);
+            if (distance < 3.0F || distance > static_cast<float>(radius)) {
+                continue;
+            }
+            const double weight = std::max(0, 145 - static_cast<int>(row[x]));
+            if (weight <= 0.0) {
+                continue;
+            }
+            weight_sum += weight;
+            mean_x += weight * dx;
+            mean_y += weight * dy;
+        }
+    }
+    if (weight_sum < 30.0) {
+        return result;
+    }
+    mean_x /= weight_sum;
+    mean_y /= weight_sum;
+
+    double covariance_xx = 0.0;
+    double covariance_xy = 0.0;
+    double covariance_yy = 0.0;
+    for (int y = y0; y <= y1; ++y) {
+        const auto* row = gray.ptr<unsigned char>(y);
+        for (int x = x0; x <= x1; ++x) {
+            const float dx = static_cast<float>(x) - center.x;
+            const float dy = static_cast<float>(y) - center.y;
+            const float distance = std::hypot(dx, dy);
+            if (distance < 3.0F || distance > static_cast<float>(radius)) {
+                continue;
+            }
+            const double weight = std::max(0, 145 - static_cast<int>(row[x]));
+            if (weight <= 0.0) {
+                continue;
+            }
+            const double centered_x = static_cast<double>(dx) - mean_x;
+            const double centered_y = static_cast<double>(dy) - mean_y;
+            covariance_xx += weight * centered_x * centered_x;
+            covariance_xy += weight * centered_x * centered_y;
+            covariance_yy += weight * centered_y * centered_y;
+        }
+    }
+    covariance_xx /= weight_sum;
+    covariance_xy /= weight_sum;
+    covariance_yy /= weight_sum;
+
+    const double trace = covariance_xx + covariance_yy;
+    const double determinant_term = std::sqrt(std::max(0.0, (covariance_xx - covariance_yy) *
+                                                                    (covariance_xx - covariance_yy) +
+                                                                4.0 * covariance_xy * covariance_xy));
+    const double largest_eigenvalue = 0.5 * (trace + determinant_term);
+    const double smallest_eigenvalue = 0.5 * (trace - determinant_term);
+    if (largest_eigenvalue < 4.0 || smallest_eigenvalue < 0.0) {
+        return result;
+    }
+
+    double axis_x = covariance_xy;
+    double axis_y = largest_eigenvalue - covariance_xx;
+    double length = std::hypot(axis_x, axis_y);
+    if (length < 1.0e-6) {
+        axis_x = 1.0;
+        axis_y = 0.0;
+        length = 1.0;
+    }
+    axis_x /= length;
+    axis_y /= length;
+
+    const double mean_projection = mean_x * axis_x + mean_y * axis_y;
+    if (mean_projection < 0.0) {
+        axis_x = -axis_x;
+        axis_y = -axis_y;
+    }
+    if (prior_axis.has_value() &&
+        static_cast<float>(axis_x) * prior_axis->x + static_cast<float>(axis_y) * prior_axis->y < 0.0F) {
+        axis_x = -axis_x;
+        axis_y = -axis_y;
+    }
+
+    const double anisotropy = largest_eigenvalue / std::max(0.1, smallest_eigenvalue);
+    const double mean_length = std::hypot(mean_x, mean_y);
+    result.valid = true;
+    result.axis = {static_cast<float>(axis_x), static_cast<float>(axis_y)};
+    result.confidence = static_cast<float>(std::clamp(0.15 * anisotropy + 0.04 * mean_length, 0.0, 0.9));
+    return result;
+}
+
+void updateAxisEstimate(const cv::Mat& gray,
+                        const Point2f& tip,
+                        const PenTrackerConfig& config,
+                        std::optional<Point2f>& axis_state,
+                        float& axis_confidence) {
+    const auto measurement = estimatePenAxis(gray, tip, std::max(8, config.axis_radius_px), axis_state);
+    if (!measurement.valid) {
+        axis_confidence *= 0.92F;
+        return;
+    }
+    const float alpha = std::clamp(config.axis_smoothing, 0.0F, 1.0F);
+    if (!axis_state.has_value()) {
+        axis_state = measurement.axis;
+    } else {
+        Point2f blended{alpha * measurement.axis.x + (1.0F - alpha) * axis_state->x,
+                        alpha * measurement.axis.y + (1.0F - alpha) * axis_state->y};
+        const float length = std::hypot(blended.x, blended.y);
+        if (length > 1.0e-5F) {
+            blended.x /= length;
+            blended.y /= length;
+            axis_state = blended;
+        }
+    }
+    axis_confidence = std::max(measurement.confidence, axis_confidence * 0.90F);
+}
+
 double frameDeltaSeconds(const TimestampNs newer, const TimestampNs older) {
     if (newer <= older) {
         return 0.0;
@@ -185,6 +327,7 @@ PenObservation PenTracker::update(const FramePacket& frame, const PaperState& pa
         std::optional<Point2f> initial_normalized;
         bool automatically_acquired = false;
         float acquisition_confidence = 0.65F;
+        std::optional<Point2f> detected_axis;
         if (config_.assisted_tip_normalized.has_value()) {
             const auto normalized_to_image = paper.image_to_normalized->inverted();
             if (!normalized_to_image.has_value()) {
@@ -200,6 +343,7 @@ PenObservation PenTracker::update(const FramePacket& frame, const PaperState& pa
             }
             initial_tip = detection->tip_image;
             initial_normalized = normalizedFromImage(paper, detection->tip_image);
+            detected_axis = detection->axis_image;
             automatically_acquired = true;
             acquisition_confidence = detection->confidence;
         } else {
@@ -218,6 +362,13 @@ PenObservation PenTracker::update(const FramePacket& frame, const PaperState& pa
         last_tip_image_ = *initial_tip;
         velocity_px_per_second_ = {};
         last_timestamp_ns_ = frame.timestamp_ns;
+        axis_image_.reset();
+        axis_confidence_ = 0.0F;
+        if (detected_axis.has_value()) {
+            axis_image_ = detected_axis;
+            axis_confidence_ = 0.75F;
+        }
+        updateAxisEstimate(gray, *initial_tip, config_, axis_image_, axis_confidence_);
 
         observation.status = automatically_acquired ? PenTrackingState::Acquiring : PenTrackingState::Tracking;
         output_filter_.reset();
@@ -228,6 +379,8 @@ PenObservation PenTracker::update(const FramePacket& frame, const PaperState& pa
         observation.tip_visible = true;
         observation.confidence = acquisition_confidence;
         observation.template_match_score = automatically_acquired ? 0.0F : 1.0F;
+        observation.axis_image = axis_image_;
+        observation.axis_confidence = axis_confidence_;
         return observation;
     }
 
@@ -253,6 +406,7 @@ PenObservation PenTracker::update(const FramePacket& frame, const PaperState& pa
         last_tip_image_ = match.center;
         last_timestamp_ns_ = frame.timestamp_ns;
         coast_frames_ = 0;
+        updateAxisEstimate(gray, match.center, config_, axis_image_, axis_confidence_);
 
         Point2f output_center = match.center;
         if (config_.smoothing_enabled) {
@@ -266,6 +420,8 @@ PenObservation PenTracker::update(const FramePacket& frame, const PaperState& pa
         observation.tip_visible = true;
         observation.confidence = match.score;
         observation.template_match_score = match.score;
+        observation.axis_image = axis_image_;
+        observation.axis_confidence = axis_confidence_;
         return observation;
     }
 
@@ -279,6 +435,8 @@ PenObservation PenTracker::update(const FramePacket& frame, const PaperState& pa
         observation.confidence = static_cast<float>(
             0.3 * (1.0 - static_cast<double>(coast_frames_) / static_cast<double>(std::max(1, config_.max_coast_frames))));
         observation.template_match_score = match.valid ? match.score : 0.0F;
+        observation.axis_image = axis_image_;
+        observation.axis_confidence = axis_confidence_ * 0.8F;
         return observation;
     }
 

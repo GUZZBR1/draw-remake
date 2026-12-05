@@ -30,9 +30,11 @@ struct PenObservation {
     std::optional<Point2f> tip_image;
     std::optional<Point2f> tip_image_raw;
     std::optional<Point2f> tip_normalized;
+    std::optional<Point2f> axis_image;
     bool tip_visible = false;
     float confidence = 0.0F;
     float template_match_score = 0.0F;
+    float axis_confidence = 0.0F;
 };
 
 struct PenTrackerConfig {
@@ -48,6 +50,8 @@ struct PenTrackerConfig {
     float one_euro_min_cutoff_hz = 1.0F;
     float one_euro_beta = 0.007F;
     float one_euro_derivative_cutoff_hz = 1.0F;
+    int axis_radius_px = 20;
+    float axis_smoothing = 0.35F;
 };
 
 class PenTracker {
@@ -71,6 +75,8 @@ private:
     int coast_frames_ = 0;
     OneEuroPointFilter output_filter_;
     SimplePenDetector detector_;
+    std::optional<Point2f> axis_image_;
+    float axis_confidence_ = 0.0F;
 };
 
 }  // namespace drawremake

@@ -41,6 +41,31 @@ float minimumIntensityNear(const cv::Mat& gray, const Point2f& center, const int
     return static_cast<float>(minimum);
 }
 
+
+bool insidePenShaftMask(const Point2f& sample,
+                        const Point2f& tip,
+                        const std::optional<Point2f>& axis,
+                        const float mask_radius,
+                        const float mask_length) {
+    if (!axis.has_value()) {
+        return false;
+    }
+    const float axis_length = std::hypot(axis->x, axis->y);
+    if (axis_length < 1.0e-4F) {
+        return false;
+    }
+    const float ux = axis->x / axis_length;
+    const float uy = axis->y / axis_length;
+    const float dx = sample.x - tip.x;
+    const float dy = sample.y - tip.y;
+    const float along = dx * ux + dy * uy;
+    if (along < 0.0F || along > mask_length) {
+        return false;
+    }
+    const float perpendicular = std::abs(dx * uy - dy * ux);
+    return perpendicular <= mask_radius;
+}
+
 }  // namespace
 
 void InkTrailContactEvidenceExtractor::reset() {
@@ -91,7 +116,8 @@ ContactFeatures InkTrailContactEvidenceExtractor::extract(const FramePacket& fra
                                static_cast<float>(index) * config_.trailing_spacing_px;
         const Point2f sample{tip.x - last_direction_.x * distance, tip.y - last_direction_.y * distance};
         if (sample.x < 0.0F || sample.y < 0.0F || sample.x >= static_cast<float>(gray.cols) ||
-            sample.y >= static_cast<float>(gray.rows)) {
+            sample.y >= static_cast<float>(gray.rows) ||
+            insidePenShaftMask(sample, tip, pen.axis_image, config_.pen_mask_radius_px, config_.pen_mask_length_px)) {
             continue;
         }
         ++valid_samples;

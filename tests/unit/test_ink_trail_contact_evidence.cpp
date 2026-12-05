@@ -59,6 +59,29 @@ TEST(InkTrailContactEvidenceTest, DoesNotInventInkWhenContactIsAbsent) {
     EXPECT_LT(result.last_score, 0.35F);
 }
 
+TEST(InkTrailContactEvidenceTest, PenShaftDoesNotCountAsInkWhenMovingTowardTail) {
+    SyntheticSceneSpec spec;
+    spec.frame_count = 8;
+    spec.pen_enabled = true;
+    spec.pen_contact_enabled = true;
+    spec.ink_enabled = false;
+    spec.pen_start_normalized = {0.56F, 0.34F};
+    spec.pen_end_normalized = {0.34F, 0.56F};
+    SyntheticFrameSource source(spec);
+    PaperTracker paper_tracker;
+    PenTracker pen_tracker;
+    InkTrailContactEvidenceExtractor extractor;
+
+    float last_score = 0.0F;
+    while (const auto frame = source.next()) {
+        const auto paper = paper_tracker.update(*frame);
+        const auto pen = pen_tracker.update(*frame, paper);
+        const auto evidence = extractor.extract(*frame, pen);
+        last_score = evidence.new_ink_score;
+    }
+    EXPECT_LT(last_score, 0.35F);
+}
+
 TEST(InkTrailContactEvidenceTest, IgnoresPreexistingDarkMarksBehindHoveringPen) {
     const auto result = replayEvidence(false, true);
     EXPECT_TRUE(result.visible);
