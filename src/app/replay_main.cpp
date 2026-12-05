@@ -50,6 +50,8 @@ int main(int argc, char** argv) {
     bool realtime = false;
     bool synthetic_pen = false;
     bool synthetic_ink = false;
+    int synthetic_contact_start = 0;
+    int synthetic_contact_end = 1 << 28;
     bool visual_contact = false;
     bool track_pen = false;
     bool assisted_pen_tip = false;
@@ -74,6 +76,10 @@ int main(int argc, char** argv) {
                 synthetic_frames = parseInt(argv[++i], "--synthetic-frames");
             } else if (arg == "--synthetic-pen") {
                 synthetic_pen = true;
+            } else if (arg == "--synthetic-contact-start" && i + 1 < argc) {
+                synthetic_contact_start = parseInt(argv[++i], "--synthetic-contact-start");
+            } else if (arg == "--synthetic-contact-end" && i + 1 < argc) {
+                synthetic_contact_end = parseInt(argv[++i], "--synthetic-contact-end");
             } else if (arg == "--synthetic-ink") {
                 synthetic_pen = true;
                 synthetic_ink = true;
@@ -116,6 +122,8 @@ int main(int argc, char** argv) {
             spec.frame_count = synthetic_frames;
             spec.pen_enabled = synthetic_pen;
             spec.pen_contact_enabled = synthetic_ink;
+            spec.pen_contact_start_frame = synthetic_contact_start;
+            spec.pen_contact_end_frame = synthetic_contact_end;
             spec.ink_enabled = synthetic_ink;
             spec.shadow_enabled = synthetic_ink;
             if (synthetic_pen) {

@@ -34,6 +34,12 @@ Point2f penPositionAt(const SyntheticSceneSpec& spec, std::uint64_t sequence) {
             spec.pen_start_normalized.y + t * (spec.pen_end_normalized.y - spec.pen_start_normalized.y)};
 }
 
+
+bool contactActive(const SyntheticSceneSpec& spec, std::uint64_t sequence) {
+    return spec.pen_contact_enabled && sequence >= static_cast<std::uint64_t>(std::max(0, spec.pen_contact_start_frame)) &&
+           sequence < static_cast<std::uint64_t>(std::max(0, spec.pen_contact_end_frame));
+}
+
 cv::Mat paperTextureToImageTransform(const SyntheticSceneSpec& spec, std::uint64_t sequence, const int texture_width,
                                      const int texture_height) {
     const float drift_x = spec.drift_per_frame_normalized.x * static_cast<float>(sequence);
@@ -85,7 +91,7 @@ void drawSyntheticPen(cv::Mat& image, const SyntheticSceneSpec& spec, std::uint6
     if (spec.shadow_enabled) {
         const cv::Point2f contact_tip = paperNormalizedToImage(spec, sequence, penPositionAt(spec, sequence));
         const cv::Point2f shadow_direction(0.864F, 0.504F);
-        const float separation = spec.pen_contact_enabled ? 4.0F : 28.0F;
+        const float separation = contactActive(spec, sequence) ? 4.0F : 28.0F;
         const cv::Point2f shadow_tip = contact_tip + shadow_direction * separation;
         const cv::Point2f shadow_tail = shadow_tip + shadow_direction * 62.0F;
         cv::line(image, shadow_tail, shadow_tip, cv::Scalar(112, 112, 116), 10, cv::LINE_AA);
@@ -140,8 +146,21 @@ std::optional<FramePacket> SyntheticFrameSource::next() {
         cv::line(image, from, to, cv::Scalar(28, 28, 32), 2, cv::LINE_AA);
     }
     if (spec_.pen_enabled) {
-        if (spec_.ink_enabled && spec_.pen_contact_enabled) {
-            appendSyntheticInkSegment(ink_texture_, ink_texture_width_, ink_texture_height_, spec_, next_sequence_);
+        if (spec_.ink_enabled) {
+            if (contactActive(spec_, next_sequence_)) {
+                if (!has_last_ink_sequence_ || last_ink_sequence_ + 1U == next_sequence_) {
+                    appendSyntheticInkSegment(ink_texture_, ink_texture_width_, ink_texture_height_, spec_, next_sequence_);
+                } else {
+                    cv::Mat texture(ink_texture_height_, ink_texture_width_, CV_8UC1, ink_texture_.data());
+                    const Point2f current = penPositionAt(spec_, next_sequence_);
+                    cv::circle(texture,
+                               cv::Point2f(current.x * static_cast<float>(ink_texture_width_ - 1),
+                                           current.y * static_cast<float>(ink_texture_height_ - 1)),
+                               1, cv::Scalar(255), cv::FILLED, cv::LINE_AA);
+                }
+                last_ink_sequence_ = next_sequence_;
+                has_last_ink_sequence_ = true;
+            }
             renderSyntheticInkTexture(image, ink_texture_, ink_texture_width_, ink_texture_height_, spec_, next_sequence_);
         }
         drawSyntheticPen(image, spec_, next_sequence_);

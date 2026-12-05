@@ -37,6 +37,15 @@ add_test(
             --workdir ${CMAKE_CURRENT_BINARY_DIR}/golden-work
 )
 
+
+add_test(
+    NAME contact_eval_golden
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/golden/contact_eval_test.py
+            --exe $<TARGET_FILE:drawremake_replay>
+            --evaluator ${CMAKE_CURRENT_SOURCE_DIR}/../tools/evaluate/contact_eval.py
+            --workdir ${CMAKE_CURRENT_BINARY_DIR}/contact-eval-work
+)
+
 add_test(
     NAME perf_cli_smoke
     COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/perf/perf_cli_test.py
