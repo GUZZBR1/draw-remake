@@ -10,7 +10,9 @@
 #include "telemetry/telemetry.hpp"
 #include "tracking/pen_tracker.hpp"
 #include "contact/contact_classifier.hpp"
+#include "contact/composite_contact_evidence.hpp"
 #include "contact/ink_trail_contact_evidence.hpp"
+#include "contact/shadow_contact_evidence.hpp"
 #include "ink/ink_engine.hpp"
 
 namespace {
@@ -115,6 +117,43 @@ TEST(ReplayPipelineTest, InkOnlyEvidenceDoesNotCommitInk) {
     EXPECT_NE(output.str().find("\"type\":\"contact\""), std::string::npos);
     EXPECT_TRUE(ink.strokes().empty());
     EXPECT_EQ(telemetry.stats(Stage::Contact).count, 6U);
+}
+
+TEST(ReplayPipelineTest, ShadowEvidenceCanInitiateTouchAndInkConfirmsTrajectory) {
+    SyntheticSceneSpec spec;
+    spec.frame_count = 8;
+    spec.pen_enabled = true;
+    spec.pen_contact_enabled = true;
+    spec.shadow_enabled = true;
+    spec.ink_enabled = true;
+    SyntheticFrameSource source(spec);
+    PaperTracker paper_tracker;
+    PenTrackerConfig pen_config;
+    pen_config.assisted_tip_normalized = spec.pen_start_normalized;
+    PenTracker pen_tracker(pen_config);
+    drawremake::ShadowContactEvidenceExtractor shadow_evidence;
+    drawremake::InkTrailContactEvidenceExtractor ink_evidence;
+    drawremake::CompositeContactEvidenceExtractor evidence;
+    evidence.addExtractor(&shadow_evidence);
+    evidence.addExtractor(&ink_evidence);
+    drawremake::ContactClassifier contact_classifier;
+    drawremake::InkEngine ink;
+    Telemetry telemetry;
+    std::ostringstream output;
+    JsonlWriter writer(output);
+
+    ReplayOptions options;
+    ReplayModules modules;
+    modules.pen = &pen_tracker;
+    modules.contact_evidence = &evidence;
+    modules.contact_classifier = &contact_classifier;
+    modules.ink = &ink;
+    const auto summary = runReplay(source, paper_tracker, telemetry, writer, options, modules);
+
+    EXPECT_GT(summary.contact_touch, 0U);
+    EXPECT_GT(summary.ink_points_committed, 0U);
+    EXPECT_FALSE(ink.strokes().empty());
+    EXPECT_NE(output.str().find("\"event\":\"point_committed\""), std::string::npos);
 }
 
 TEST(ReplayPipelineTest, HonorsFrameLimit) {

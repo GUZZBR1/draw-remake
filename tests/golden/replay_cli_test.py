@@ -65,6 +65,7 @@ ink_records = [json.loads(line) for line in ink_output.read_text().splitlines()]
 assert len(ink_records) >= 24, f'esperava ao menos paper+pen+contact por frame, obteve {len(ink_records)}'
 contact_records = [record for record in ink_records if record['type'] == 'contact']
 assert len(contact_records) == 8
-assert all(not record['touch_committed'] for record in contact_records)
+assert any(record['state'] == 'touch' and record['touch_committed'] for record in contact_records)
+assert any(record['type'] == 'ink' and record['event'] == 'point_committed' for record in ink_records)
 assert 'ink_points=' in result.stderr
 print('replay_cli_golden ok')

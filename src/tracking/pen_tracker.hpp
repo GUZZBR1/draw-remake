@@ -27,6 +27,7 @@ struct PenObservation {
     std::uint64_t sequence = 0;
     TimestampNs timestamp_ns = 0;
     std::optional<Point2f> tip_image;
+    std::optional<Point2f> tip_image_raw;
     std::optional<Point2f> tip_normalized;
     bool tip_visible = false;
     float confidence = 0.0F;

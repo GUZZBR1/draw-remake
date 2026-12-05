@@ -21,6 +21,7 @@ struct SyntheticSceneSpec {
     bool pen_contact_enabled = false;
     bool ink_enabled = false;
     bool preexisting_mark_enabled = false;
+    bool shadow_enabled = false;
 };
 
 class SyntheticFrameSource final : public FrameSource {

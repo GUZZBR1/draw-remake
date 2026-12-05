@@ -10,7 +10,9 @@
 #include "paper/paper_tracker.hpp"
 #include "telemetry/telemetry.hpp"
 #include "tracking/pen_tracker.hpp"
+#include "contact/composite_contact_evidence.hpp"
 #include "contact/ink_trail_contact_evidence.hpp"
+#include "contact/shadow_contact_evidence.hpp"
 #include "ink/ink_engine.hpp"
 
 namespace {
@@ -104,6 +106,7 @@ int main(int argc, char** argv) {
             spec.pen_enabled = synthetic_pen;
             spec.pen_contact_enabled = synthetic_ink;
             spec.ink_enabled = synthetic_ink;
+            spec.shadow_enabled = synthetic_ink;
             if (synthetic_pen && !track_pen) {
                 pen_tip_x = spec.pen_start_normalized.x;
                 pen_tip_y = spec.pen_start_normalized.y;
@@ -134,7 +137,11 @@ int main(int argc, char** argv) {
             pen_config.assisted_tip_normalized = drawremake::Point2f{pen_tip_x, pen_tip_y};
             pen_tracker = std::make_unique<drawremake::PenTracker>(pen_config);
         }
-        drawremake::InkTrailContactEvidenceExtractor contact_evidence;
+        drawremake::ShadowContactEvidenceExtractor shadow_evidence;
+        drawremake::InkTrailContactEvidenceExtractor ink_evidence;
+        drawremake::CompositeContactEvidenceExtractor contact_evidence;
+        contact_evidence.addExtractor(&shadow_evidence);
+        contact_evidence.addExtractor(&ink_evidence);
         drawremake::ContactClassifier contact_classifier;
         drawremake::InkEngine ink;
         drawremake::ReplayModules modules{.pen = pen_tracker.get()};

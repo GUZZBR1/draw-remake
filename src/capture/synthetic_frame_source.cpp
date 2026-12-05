@@ -82,6 +82,14 @@ void renderSyntheticInkTexture(cv::Mat& image, const std::vector<unsigned char>&
 }
 
 void drawSyntheticPen(cv::Mat& image, const SyntheticSceneSpec& spec, std::uint64_t sequence) {
+    if (spec.shadow_enabled) {
+        const cv::Point2f contact_tip = paperNormalizedToImage(spec, sequence, penPositionAt(spec, sequence));
+        const cv::Point2f shadow_direction(0.864F, 0.504F);
+        const float separation = spec.pen_contact_enabled ? 4.0F : 28.0F;
+        const cv::Point2f shadow_tip = contact_tip + shadow_direction * separation;
+        const cv::Point2f shadow_tail = shadow_tip + shadow_direction * 62.0F;
+        cv::line(image, shadow_tail, shadow_tip, cv::Scalar(112, 112, 116), 10, cv::LINE_AA);
+    }
     const cv::Point2f tip = paperNormalizedToImage(spec, sequence, penPositionAt(spec, sequence));
     const cv::Point2f tail(tip.x + 43.0F, tip.y - 64.0F);
     cv::line(image, tail, tip, cv::Scalar(118, 42, 28), 8, cv::LINE_AA);

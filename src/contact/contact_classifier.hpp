@@ -24,6 +24,13 @@ struct ContactFeatures {
     bool pen_visible = false;
     float touch_score = 0.0F;
     float new_ink_score = 0.0F;
+    float new_ink_confidence = 0.0F;
+    float shadow_score = 0.0F;
+    float shadow_confidence = 0.0F;
+    float micro_motion_score = 0.0F;
+    float micro_motion_confidence = 0.0F;
+    float geometry_score = 0.0F;
+    float geometry_confidence = 0.0F;
     float evidence_confidence = 0.0F;
 };
 
