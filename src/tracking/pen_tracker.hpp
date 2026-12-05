@@ -1,0 +1,64 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string_view>
+#include <vector>
+
+#include "core/frame.hpp"
+#include "core/geometry.hpp"
+#include "paper/paper_tracker.hpp"
+
+namespace drawremake {
+
+enum class PenTrackingState {
+    Lost,
+    Acquiring,
+    Tracking,
+    Coasting,
+    Occluded,
+};
+
+std::string_view toString(PenTrackingState status);
+
+struct PenObservation {
+    PenTrackingState status = PenTrackingState::Lost;
+    std::uint64_t sequence = 0;
+    TimestampNs timestamp_ns = 0;
+    std::optional<Point2f> tip_image;
+    std::optional<Point2f> tip_normalized;
+    bool tip_visible = false;
+    float confidence = 0.0F;
+    float template_match_score = 0.0F;
+};
+
+struct PenTrackerConfig {
+    std::optional<Point2f> assisted_tip_normalized;
+    int template_radius = 18;
+    int search_radius = 32;
+    float min_match_score = 0.45F;
+    float velocity_smoothing = 0.35F;
+    int max_coast_frames = 8;
+    float min_template_stddev = 4.0F;
+};
+
+class PenTracker {
+public:
+    PenTracker() = default;
+    explicit PenTracker(PenTrackerConfig config) : config_(config) {}
+
+    [[nodiscard]] PenObservation update(const FramePacket& frame, const PaperState& paper);
+
+private:
+    PenTrackerConfig config_;
+    bool initialized_ = false;
+    std::vector<unsigned char> template_pixels_;
+    int template_width_ = 0;
+    int template_height_ = 0;
+    Point2f last_tip_image_{};
+    Point2f velocity_px_per_second_{};
+    TimestampNs last_timestamp_ns_ = 0;
+    int coast_frames_ = 0;
+};
+
+}  // namespace drawremake

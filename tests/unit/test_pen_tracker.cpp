@@ -1,0 +1,115 @@
+#include <gtest/gtest.h>
+
+#include <cstdint>
+
+#include "capture/synthetic_frame_source.hpp"
+#include "paper/paper_tracker.hpp"
+#include "tracking/pen_tracker.hpp"
+
+namespace {
+
+using drawremake::PaperTracker;
+using drawremake::PenTracker;
+using drawremake::PenTrackerConfig;
+using drawremake::PenTrackingState;
+using drawremake::Point2f;
+using drawremake::SyntheticFrameSource;
+using drawremake::SyntheticSceneSpec;
+
+Point2f expectedPenPosition(const SyntheticSceneSpec& spec, std::uint64_t sequence) {
+    const float denominator = static_cast<float>(spec.frame_count > 1 ? spec.frame_count - 1 : 1);
+    const float t = static_cast<float>(sequence) / denominator;
+    return {spec.pen_start_normalized.x + t * (spec.pen_end_normalized.x - spec.pen_start_normalized.x),
+            spec.pen_start_normalized.y + t * (spec.pen_end_normalized.y - spec.pen_start_normalized.y)};
+}
+
+TEST(PenTrackerTest, AssistedAcquisitionProducesVisibleTipInPaperCoordinates) {
+    SyntheticSceneSpec spec;
+    spec.frame_count = 2;
+    spec.pen_enabled = true;
+    SyntheticFrameSource source(spec);
+    const auto frame = source.next();
+    ASSERT_TRUE(frame.has_value());
+
+    PaperTracker paper_tracker;
+    const auto paper = paper_tracker.update(*frame);
+
+    PenTrackerConfig config;
+    config.assisted_tip_normalized = spec.pen_start_normalized;
+    PenTracker tracker(config);
+    const auto observation = tracker.update(*frame, paper);
+
+    EXPECT_EQ(observation.status, PenTrackingState::Tracking);
+    EXPECT_TRUE(observation.tip_visible);
+    ASSERT_TRUE(observation.tip_image.has_value());
+    ASSERT_TRUE(observation.tip_normalized.has_value());
+    EXPECT_NEAR(observation.tip_normalized->x, spec.pen_start_normalized.x, 0.03F);
+    EXPECT_NEAR(observation.tip_normalized->y, spec.pen_start_normalized.y, 0.03F);
+    EXPECT_GT(observation.confidence, 0.4F);
+}
+
+TEST(PenTrackerTest, TracksMovingSyntheticPenWithSmallNormalizedError) {
+    SyntheticSceneSpec spec;
+    spec.frame_count = 12;
+    spec.pen_enabled = true;
+    spec.pen_start_normalized = {0.30F, 0.32F};
+    spec.pen_end_normalized = {0.62F, 0.57F};
+    SyntheticFrameSource source(spec);
+
+    PaperTracker paper_tracker;
+    PenTrackerConfig config;
+    config.assisted_tip_normalized = spec.pen_start_normalized;
+    PenTracker tracker(config);
+    drawremake::PenObservation last;
+
+    while (const auto frame = source.next()) {
+        const auto paper = paper_tracker.update(*frame);
+        last = tracker.update(*frame, paper);
+    }
+
+    const Point2f expected = expectedPenPosition(spec, static_cast<std::uint64_t>(spec.frame_count - 1));
+    EXPECT_EQ(last.status, PenTrackingState::Tracking);
+    EXPECT_TRUE(last.tip_visible);
+    ASSERT_TRUE(last.tip_normalized.has_value());
+    EXPECT_NEAR(last.tip_normalized->x, expected.x, 0.035F);
+    EXPECT_NEAR(last.tip_normalized->y, expected.y, 0.035F);
+}
+
+TEST(PenTrackerTest, CoastsWithoutVisibilityThenBecomesLost) {
+    SyntheticSceneSpec spec;
+    spec.frame_count = 2;
+    spec.pen_enabled = true;
+    SyntheticFrameSource pen_source(spec);
+    const auto initial = pen_source.next();
+    ASSERT_TRUE(initial.has_value());
+
+    PaperTracker paper_tracker;
+    const auto initial_paper = paper_tracker.update(*initial);
+    PenTrackerConfig config;
+    config.assisted_tip_normalized = spec.pen_start_normalized;
+    config.max_coast_frames = 3;
+    PenTracker tracker(config);
+    ASSERT_EQ(tracker.update(*initial, initial_paper).status, PenTrackingState::Tracking);
+
+    SyntheticSceneSpec blank_spec = spec;
+    blank_spec.pen_enabled = false;
+    blank_spec.frame_count = 5;
+    SyntheticFrameSource blank_source(blank_spec);
+
+    bool saw_coasting_without_visibility = false;
+    drawremake::PenObservation last;
+    while (const auto frame = blank_source.next()) {
+        const auto paper = paper_tracker.update(*frame);
+        last = tracker.update(*frame, paper);
+        if (last.status == PenTrackingState::Coasting) {
+            saw_coasting_without_visibility = saw_coasting_without_visibility || !last.tip_visible;
+        }
+    }
+
+    EXPECT_TRUE(saw_coasting_without_visibility);
+    EXPECT_EQ(last.status, PenTrackingState::Lost);
+    EXPECT_FALSE(last.tip_visible);
+    EXPECT_FALSE(last.tip_image.has_value());
+}
+
+}  // namespace

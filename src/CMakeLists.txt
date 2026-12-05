@@ -8,6 +8,7 @@ target_sources(drawremake_core
         core/jsonl.cpp
         paper/paper_tracker.cpp
         telemetry/telemetry.cpp
+        tracking/pen_tracker.cpp
 )
 
 add_executable(drawremake_replay app/replay_main.cpp)

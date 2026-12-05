@@ -32,4 +32,22 @@ assert records[1]['status'] == 'detecting'
 assert all(record['status'] == 'locked' for record in records[2:])
 assert all(len(record['corners_image']) == 4 for record in records)
 assert all(0.0 <= record['confidence'] <= 1.0 for record in records)
+
+pen_output = workdir / 'replay-pen.jsonl'
+if pen_output.exists():
+    pen_output.unlink()
+result = subprocess.run(
+    [args.exe, '--synthetic', '--synthetic-pen', '--synthetic-frames', '6', '--output', str(pen_output)],
+    text=True,
+    capture_output=True,
+    check=False,
+)
+assert result.returncode == 0, result.stderr
+pen_lines = pen_output.read_text().splitlines()
+assert len(pen_lines) == 12, f'esperava 12 linhas com caneta, obteve {len(pen_lines)}'
+pen_records = [json.loads(line) for line in pen_lines if json.loads(line)['type'] == 'pen']
+assert len(pen_records) == 6
+assert all(record['status'] == 'tracking' for record in pen_records)
+assert all(record['tip_visible'] for record in pen_records)
+assert all(record['tip_normalized'] is not None for record in pen_records)
 print('replay_cli_golden ok')

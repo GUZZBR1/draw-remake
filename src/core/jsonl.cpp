@@ -2,8 +2,23 @@
 
 #include <iomanip>
 #include <sstream>
+#include <optional>
 
 namespace drawremake {
+
+
+namespace {
+
+void writeOptionalPoint(std::ostringstream& line, const char* name, const std::optional<Point2f>& point) {
+    line << ",\"" << name << "\":";
+    if (!point.has_value()) {
+        line << "null";
+        return;
+    }
+    line << '[' << static_cast<double>(point->x) << ',' << static_cast<double>(point->y) << ']';
+}
+
+}  // namespace
 
 void JsonlWriter::writePaperState(const PaperState& state) {
     std::ostringstream line;
@@ -21,6 +36,21 @@ void JsonlWriter::writePaperState(const PaperState& state) {
              << static_cast<double>(state.corners_image[i].y) << ']';
     }
     line << "]}\n";
+    writeRawLine(line.str());
+}
+
+void JsonlWriter::writePenObservation(const PenObservation& observation) {
+    std::ostringstream line;
+    line << std::fixed << std::setprecision(6);
+    line << "{\"type\":\"pen\",\"sequence\":" << observation.sequence
+         << ",\"timestamp_ns\":" << observation.timestamp_ns
+         << ",\"status\":\"" << escape(std::string(toString(observation.status))) << "\""
+         << ",\"tip_visible\":" << (observation.tip_visible ? "true" : "false")
+         << ",\"confidence\":" << static_cast<double>(observation.confidence)
+         << ",\"template_match_score\":" << static_cast<double>(observation.template_match_score);
+    writeOptionalPoint(line, "tip_image", observation.tip_image);
+    writeOptionalPoint(line, "tip_normalized", observation.tip_normalized);
+    line << "}\n";
     writeRawLine(line.str());
 }
 

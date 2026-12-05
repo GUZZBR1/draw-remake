@@ -34,7 +34,8 @@ ReplaySummary runReplay(FrameSource& source,
                         PaperTracker& paper_tracker,
                         Telemetry& telemetry,
                         JsonlWriter& output,
-                        const ReplayOptions& options) {
+                        const ReplayOptions& options,
+                        PenTracker* pen_tracker) {
     ReplaySummary summary;
     bool has_first_timestamp = false;
     TimestampNs first_timestamp_ns = 0;
@@ -77,6 +78,32 @@ ReplaySummary runReplay(FrameSource& source,
                 break;
         }
         output.writePaperState(state);
+
+        if (pen_tracker != nullptr) {
+            PenObservation pen_observation;
+            {
+                const auto tracking_measurement = telemetry.measure(Stage::Tracking);
+                pen_observation = pen_tracker->update(*frame, state);
+            }
+            switch (pen_observation.status) {
+                case PenTrackingState::Lost:
+                    ++summary.pen_lost;
+                    break;
+                case PenTrackingState::Acquiring:
+                    ++summary.pen_acquiring;
+                    break;
+                case PenTrackingState::Tracking:
+                    ++summary.pen_tracking;
+                    break;
+                case PenTrackingState::Coasting:
+                    ++summary.pen_coasting;
+                    break;
+                case PenTrackingState::Occluded:
+                    ++summary.pen_occluded;
+                    break;
+            }
+            output.writePenObservation(pen_observation);
+        }
     }
 
     return summary;

@@ -6,6 +6,43 @@
 #include "capture/opencv_frame_adapter.hpp"
 
 namespace drawremake {
+namespace {
+
+cv::Point2f paperNormalizedToImage(const SyntheticSceneSpec& spec, std::uint64_t sequence, const Point2f& position) {
+    const float drift_x = spec.drift_per_frame_normalized.x * static_cast<float>(sequence);
+    const float drift_y = spec.drift_per_frame_normalized.y * static_cast<float>(sequence);
+
+    std::vector<cv::Point2f> source = {{0.0F, 0.0F}, {1.0F, 0.0F}, {1.0F, 1.0F}, {0.0F, 1.0F}};
+    std::vector<cv::Point2f> destination;
+    destination.reserve(4);
+    for (const auto& normalized : spec.paper_corners_normalized) {
+        destination.emplace_back((normalized.x + drift_x) * static_cast<float>(spec.width - 1),
+                                 (normalized.y + drift_y) * static_cast<float>(spec.height - 1));
+    }
+
+    const cv::Mat normalized_to_image = cv::getPerspectiveTransform(source, destination);
+    std::vector<cv::Point2f> input = {{position.x, position.y}};
+    std::vector<cv::Point2f> output;
+    cv::perspectiveTransform(input, output, normalized_to_image);
+    return output.front();
+}
+
+Point2f penPositionAt(const SyntheticSceneSpec& spec, std::uint64_t sequence) {
+    const float denominator = static_cast<float>(spec.frame_count > 1 ? spec.frame_count - 1 : 1);
+    const float t = static_cast<float>(sequence) / denominator;
+    return {spec.pen_start_normalized.x + t * (spec.pen_end_normalized.x - spec.pen_start_normalized.x),
+            spec.pen_start_normalized.y + t * (spec.pen_end_normalized.y - spec.pen_start_normalized.y)};
+}
+
+void drawSyntheticPen(cv::Mat& image, const SyntheticSceneSpec& spec, std::uint64_t sequence) {
+    const cv::Point2f tip = paperNormalizedToImage(spec, sequence, penPositionAt(spec, sequence));
+    const cv::Point2f tail(tip.x + 43.0F, tip.y - 64.0F);
+    cv::line(image, tail, tip, cv::Scalar(118, 42, 28), 8, cv::LINE_AA);
+    cv::line(image, tail, tip, cv::Scalar(170, 75, 45), 3, cv::LINE_AA);
+    cv::circle(image, tip, 3, cv::Scalar(18, 18, 18), cv::FILLED, cv::LINE_AA);
+}
+
+}  // namespace
 
 SyntheticFrameSource::SyntheticFrameSource(SyntheticSceneSpec spec) : spec_(spec) {}
 
@@ -36,6 +73,9 @@ std::optional<FramePacket> SyntheticFrameSource::next() {
 
     cv::fillConvexPoly(image, polygon, cv::Scalar(238, 241, 244), cv::LINE_AA);
     cv::polylines(image, polygon, true, cv::Scalar(80, 90, 100), 2, cv::LINE_AA);
+    if (spec_.pen_enabled) {
+        drawSyntheticPen(image, spec_, next_sequence_);
+    }
 
     const auto frame_index = static_cast<unsigned long long>(next_sequence_);
     const auto fps = static_cast<unsigned long long>(spec_.fps);

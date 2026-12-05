@@ -8,6 +8,7 @@
 #include "core/jsonl.hpp"
 #include "paper/paper_tracker.hpp"
 #include "telemetry/telemetry.hpp"
+#include "tracking/pen_tracker.hpp"
 
 namespace {
 
@@ -19,6 +20,8 @@ using drawremake::Stage;
 using drawremake::SyntheticFrameSource;
 using drawremake::SyntheticSceneSpec;
 using drawremake::Telemetry;
+using drawremake::PenTracker;
+using drawremake::PenTrackerConfig;
 
 std::size_t countLines(const std::string& text) {
     std::size_t lines = 0;
@@ -51,6 +54,29 @@ TEST(ReplayPipelineTest, ReplaysSyntheticVideoAndEmitsOnePaperRecordPerFrame) {
     EXPECT_NE(output.str().find("\"type\":\"paper\""), std::string::npos);
     EXPECT_EQ(telemetry.stats(Stage::Paper).count, 5U);
     EXPECT_EQ(telemetry.stats(Stage::Total).count, 5U);
+}
+
+TEST(ReplayPipelineTest, EmitsPenObservationsWhenTrackerIsProvided) {
+    SyntheticSceneSpec spec;
+    spec.frame_count = 5;
+    spec.pen_enabled = true;
+    SyntheticFrameSource source(spec);
+    PaperTracker paper_tracker;
+    PenTrackerConfig pen_config;
+    pen_config.assisted_tip_normalized = spec.pen_start_normalized;
+    PenTracker pen_tracker(pen_config);
+    Telemetry telemetry;
+    std::ostringstream output;
+    JsonlWriter writer(output);
+
+    ReplayOptions options;
+    const auto summary = runReplay(source, paper_tracker, telemetry, writer, options, &pen_tracker);
+
+    EXPECT_EQ(summary.frames_read, 5U);
+    EXPECT_EQ(summary.pen_tracking, 5U);
+    EXPECT_EQ(countLines(output.str()), 10U);
+    EXPECT_NE(output.str().find("\"type\":\"pen\""), std::string::npos);
+    EXPECT_EQ(telemetry.stats(Stage::Tracking).count, 5U);
 }
 
 TEST(ReplayPipelineTest, HonorsFrameLimit) {

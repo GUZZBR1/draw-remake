@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include "paper/paper_tracker.hpp"
+#include "tracking/pen_tracker.hpp"
 
 namespace drawremake {
 
@@ -13,6 +14,7 @@ public:
     explicit JsonlWriter(std::ostream& output) : output_(&output) {}
 
     void writePaperState(const PaperState& state);
+    void writePenObservation(const PenObservation& observation);
     void writeRawLine(std::string_view line);
 
     static std::string escape(std::string_view value);

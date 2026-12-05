@@ -9,6 +9,7 @@
 #include "core/jsonl.hpp"
 #include "paper/paper_tracker.hpp"
 #include "telemetry/telemetry.hpp"
+#include "tracking/pen_tracker.hpp"
 
 namespace {
 
@@ -17,7 +18,9 @@ void printUsage(const char* program) {
               << "  --output PATH       arquivo JSONL de saída (padrão: stdout)\n"
               << "  --frames N          máximo de frames processados\n"
               << "  --realtime          preserva o ritmo dos timestamps ao reproduzir arquivo\n"
-              << "  --synthetic-frames N  frames sintéticos quando --synthetic é usado\n";
+              << "  --synthetic-frames N  frames sintéticos quando --synthetic é usado\n"
+              << "  --synthetic-pen       inclui caneta sintética em movimento\n"
+              << "  --pen-tip X Y         aquisição assistida da ponta em coordenadas normalizadas\n";
 }
 
 int parseInt(const char* value, const char* name) {
@@ -37,6 +40,10 @@ int main(int argc, char** argv) {
     int max_frames = 0;
     int synthetic_frames = 120;
     bool realtime = false;
+    bool synthetic_pen = false;
+    bool track_pen = false;
+    float pen_tip_x = 0.0F;
+    float pen_tip_y = 0.0F;
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -51,6 +58,12 @@ int main(int argc, char** argv) {
                 max_frames = parseInt(argv[++i], "--frames");
             } else if (arg == "--synthetic-frames" && i + 1 < argc) {
                 synthetic_frames = parseInt(argv[++i], "--synthetic-frames");
+            } else if (arg == "--synthetic-pen") {
+                synthetic_pen = true;
+            } else if (arg == "--pen-tip" && i + 2 < argc) {
+                pen_tip_x = std::stof(argv[++i]);
+                pen_tip_y = std::stof(argv[++i]);
+                track_pen = true;
             } else if (arg == "--realtime") {
                 realtime = true;
             } else if (arg == "--help") {
@@ -76,6 +89,12 @@ int main(int argc, char** argv) {
         if (use_synthetic) {
             drawremake::SyntheticSceneSpec spec;
             spec.frame_count = synthetic_frames;
+            spec.pen_enabled = synthetic_pen;
+            if (synthetic_pen && !track_pen) {
+                pen_tip_x = spec.pen_start_normalized.x;
+                pen_tip_y = spec.pen_start_normalized.y;
+                track_pen = true;
+            }
             source = std::make_unique<drawremake::SyntheticFrameSource>(spec);
         } else {
             source = std::make_unique<drawremake::VideoFileFrameSource>(input_path);
@@ -95,14 +114,22 @@ int main(int argc, char** argv) {
         drawremake::PaperTracker tracker;
         drawremake::Telemetry telemetry;
         drawremake::JsonlWriter writer(*output_stream);
+        std::unique_ptr<drawremake::PenTracker> pen_tracker;
+        if (track_pen) {
+            drawremake::PenTrackerConfig pen_config;
+            pen_config.assisted_tip_normalized = drawremake::Point2f{pen_tip_x, pen_tip_y};
+            pen_tracker = std::make_unique<drawremake::PenTracker>(pen_config);
+        }
         drawremake::ReplayOptions options;
         options.max_frames = max_frames;
         options.realtime = realtime;
-        const auto summary = runReplay(*source, tracker, telemetry, writer, options);
+        const auto summary = runReplay(*source, tracker, telemetry, writer, options, pen_tracker.get());
 
         std::cerr << "frames=" << summary.frames_read << " valid=" << summary.frames_valid
                   << " paper_locked=" << summary.paper_locked << " detecting=" << summary.paper_detecting
-                  << " degraded=" << summary.paper_degraded << " lost=" << summary.paper_lost << '\n';
+                  << " degraded=" << summary.paper_degraded << " lost=" << summary.paper_lost
+                  << " pen_tracking=" << summary.pen_tracking << " pen_coasting=" << summary.pen_coasting
+                  << " pen_lost=" << summary.pen_lost << '\n';
         return summary.frames_read > 0 ? 0 : 1;
     } catch (const std::exception& error) {
         std::cerr << "erro: " << error.what() << '\n';

@@ -9,6 +9,7 @@
 #include "core/jsonl.hpp"
 #include "paper/paper_tracker.hpp"
 #include "telemetry/telemetry.hpp"
+#include "tracking/pen_tracker.hpp"
 
 namespace {
 
@@ -38,6 +39,9 @@ int main(int argc, char** argv) {
     int width = 640;
     int height = 480;
     std::string input_path;
+    bool track_pen = false;
+    float pen_tip_x = 0.0F;
+    float pen_tip_y = 0.0F;
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -50,6 +54,10 @@ int main(int argc, char** argv) {
                 height = parseInt(argv[++i], "--height");
             } else if (arg == "--input" && i + 1 < argc) {
                 input_path = argv[++i];
+            } else if (arg == "--pen-tip" && i + 2 < argc) {
+                pen_tip_x = std::stof(argv[++i]);
+                pen_tip_y = std::stof(argv[++i]);
+                track_pen = true;
             } else if (arg == "--help") {
                 printUsage(argv[0]);
                 return 0;
@@ -70,6 +78,12 @@ int main(int argc, char** argv) {
             spec.width = width;
             spec.height = height;
             spec.frame_count = frames;
+            spec.pen_enabled = true;
+            if (!track_pen) {
+                pen_tip_x = spec.pen_start_normalized.x;
+                pen_tip_y = spec.pen_start_normalized.y;
+                track_pen = true;
+            }
             source = std::make_unique<drawremake::SyntheticFrameSource>(spec);
         } else {
             source = std::make_unique<drawremake::VideoFileFrameSource>(input_path);
@@ -79,9 +93,15 @@ int main(int argc, char** argv) {
         drawremake::Telemetry telemetry(8192);
         std::ostringstream discarded_output;
         drawremake::JsonlWriter writer(discarded_output);
+        std::unique_ptr<drawremake::PenTracker> pen_tracker;
+        if (track_pen) {
+            drawremake::PenTrackerConfig pen_config;
+            pen_config.assisted_tip_normalized = drawremake::Point2f{pen_tip_x, pen_tip_y};
+            pen_tracker = std::make_unique<drawremake::PenTracker>(pen_config);
+        }
         drawremake::ReplayOptions options;
         options.max_frames = frames;
-        const auto summary = runReplay(*source, tracker, telemetry, writer, options);
+        const auto summary = runReplay(*source, tracker, telemetry, writer, options, pen_tracker.get());
 
         std::cout << std::fixed;
         std::cout << "{\n  \"frames_read\":" << summary.frames_read << ",\n"
@@ -89,6 +109,7 @@ int main(int argc, char** argv) {
                   << "  \"paper_locked\":" << summary.paper_locked << ",\n"
                   << "  \"stages\":{\n";
         printStage("paper", telemetry.stats(drawremake::Stage::Paper), true);
+        printStage("tracking", telemetry.stats(drawremake::Stage::Tracking), true);
         printStage("total", telemetry.stats(drawremake::Stage::Total), false);
         std::cout << "  }\n}\n";
         return summary.frames_read > 0 ? 0 : 1;

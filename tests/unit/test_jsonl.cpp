@@ -1,15 +1,19 @@
 #include <gtest/gtest.h>
 
 #include <sstream>
+#include <string>
 
 #include "core/jsonl.hpp"
 #include "paper/paper_tracker.hpp"
+#include "tracking/pen_tracker.hpp"
 
 namespace {
 
 using drawremake::JsonlWriter;
 using drawremake::PaperState;
 using drawremake::PaperStatus;
+using drawremake::PenObservation;
+using drawremake::PenTrackingState;
 
 TEST(JsonlWriterTest, WritesOneDeterministicPaperStateObjectPerLine) {
     PaperState state;
@@ -27,6 +31,35 @@ TEST(JsonlWriterTest, WritesOneDeterministicPaperStateObjectPerLine) {
               "{\"type\":\"paper\",\"sequence\":7,\"timestamp_ns\":123456789,\"status\":\"locked\","
               "\"confidence\":0.875000,\"corners_image\":[[10.000000,20.000000],[110.000000,20.000000],"
               "[110.000000,90.000000],[10.000000,90.000000]]}\n");
+}
+
+TEST(JsonlWriterTest, WritesPenObservationWithNullableCoordinates) {
+    PenObservation observation;
+    observation.status = PenTrackingState::Tracking;
+    observation.sequence = 3;
+    observation.timestamp_ns = 50'000'000;
+    observation.tip_image = drawremake::Point2f{123.25F, 234.5F};
+    observation.tip_normalized = drawremake::Point2f{0.4F, 0.6F};
+    observation.tip_visible = true;
+    observation.confidence = 0.8F;
+    observation.template_match_score = 0.9F;
+
+    std::ostringstream output;
+    JsonlWriter writer(output);
+    writer.writePenObservation(observation);
+
+    EXPECT_EQ(output.str(),
+              "{\"type\":\"pen\",\"sequence\":3,\"timestamp_ns\":50000000,\"status\":\"tracking\","
+              "\"tip_visible\":true,\"confidence\":0.800000,\"template_match_score\":0.900000,"
+              "\"tip_image\":[123.250000,234.500000],\"tip_normalized\":[0.400000,0.600000]}\n");
+
+    output.str("");
+    output.clear();
+    observation.tip_image.reset();
+    observation.tip_normalized.reset();
+    writer.writePenObservation(observation);
+    EXPECT_NE(output.str().find("\"tip_image\":null"), std::string::npos);
+    EXPECT_NE(output.str().find("\"tip_normalized\":null"), std::string::npos);
 }
 
 TEST(JsonlWriterTest, EscapesStringValues) {
