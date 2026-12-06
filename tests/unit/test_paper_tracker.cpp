@@ -478,6 +478,30 @@ TEST(PaperTrackerTest, CalibratedModeLocksTheOperatorOrientation) {
         EXPECT_LT(std::hypot(top_left.x, top_left.y), 0.05F) << "step " << step;
     }
 }
+TEST(PaperTrackerTest, CalibratedModeKeepsTheOperatorStartCornerOnARotatedSheet) {
+    // Rotated sheet whose operator TL is not the corner with the smallest x+y (that is BR here).
+    // Ordering the calibration by geometry alone re-anchored TL to BR and mapped the page upside
+    // down; the calibrated identity must be the order the operator gave.
+    const Quad calibrated{{{470.0F, 240.0F}, {320.0F, 320.0F}, {170.0F, 240.0F}, {320.0F, 160.0F}}};
+    PaperTrackerConfig config;
+    config.calibrated_corners_normalized = Quad{{{calibrated[0].x / 639.0F, calibrated[0].y / 479.0F},
+                                                 {calibrated[1].x / 639.0F, calibrated[1].y / 479.0F},
+                                                 {calibrated[2].x / 639.0F, calibrated[2].y / 479.0F},
+                                                 {calibrated[3].x / 639.0F, calibrated[3].y / 479.0F}}};
+    PaperTracker tracker(config);
+
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 4; ++sequence) {
+        state = tracker.update(makeSyntheticSheet(sequence, calibrated));
+    }
+    ASSERT_EQ(state.status, PaperStatus::Locked);
+    ASSERT_TRUE(state.image_to_normalized.has_value());
+    EXPECT_NEAR(state.corners_image[0].x, calibrated[0].x, 8.0F);
+    EXPECT_NEAR(state.corners_image[0].y, calibrated[0].y, 8.0F);
+    const Point2f top_left = state.image_to_normalized->apply(state.corners_image[0]);
+    EXPECT_LT(std::hypot(top_left.x, top_left.y), 0.05F);
+}
+
 // --- close-up framing (review item: automatic detection disappeared when the sheet filled
 // the frame) ---------------------------------------------------------------------------------
 //

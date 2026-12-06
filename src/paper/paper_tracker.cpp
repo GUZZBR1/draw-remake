@@ -552,7 +552,11 @@ PaperState PaperTracker::updateCalibrated(const FramePacket& frame) {
             corner.x *= static_cast<float>(frame.width - 1);
             corner.y *= static_cast<float>(frame.height - 1);
         }
-        previous_corners_ = orderQuadCorners(calibrated, nullptr);
+        // The operator's TL..BL order is the identity: keep the start corner and only fix the winding.
+        if (quadSignedArea(calibrated) < 0.0) {
+            std::reverse(calibrated.begin() + 1, calibrated.end());
+        }
+        previous_corners_ = calibrated;
         has_previous_corners_ = true;
     }
 
