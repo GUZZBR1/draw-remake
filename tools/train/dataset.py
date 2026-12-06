@@ -131,15 +131,21 @@ class Clip:
 Domain = namedtuple('Domain', 'positives negatives region')  # one recording as the sampler sees it
 
 
-def warp(image, center, target, angle, scale, flip):
-    """Crop where source point `center` lands on `target` after rotation/scale/flip."""
+def warp_matrix(center, target, angle, scale, flip):
     c, s = math.cos(angle) * scale, math.sin(angle) * scale
     matrix = np.array([[c * flip, -s, 0.0], [s * flip, c, 0.0]])
     matrix[:, 2] = np.asarray(target) - matrix[:, :2] @ np.asarray(center)
+    return matrix
+
+
+def warp(image, center, target, angle, scale, flip):
+    """Crop where source point `center` lands on `target` after rotation/scale/flip."""
+    matrix = warp_matrix(center, target, angle, scale, flip)
     return cv2.warpAffine(image, matrix, (CROP, CROP), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
 
 
 def draw_instrument(image, tip, rng):
+    """Render a synthetic writing instrument at `tip` over a real background."""
     layer = image.copy()
     angle = rng.uniform(0, 2 * math.pi)
     axis = np.array([math.cos(angle), math.sin(angle)])
@@ -162,14 +168,14 @@ def draw_instrument(image, tip, rng):
     poly([tip, tip + axis * cone * 0.3 + side * half * 0.3, tip + axis * cone * 0.3 - side * half * 0.3], point)
     if rng.random() < 0.5:  # highlight stripe
         poly([base, end, end + side * half * 0.4, base + side * half * 0.4], [230, 230, 230])
-    alpha = rng.uniform(0.55, 1.0)
-    if rng.random() < 0.5:  # cast shadow, offset from the instrument
+    if rng.random() < 0.5:  # cast shadow
         shift = rng.uniform(-14, 14, 2)
         shadow = np.zeros(image.shape[:2], np.float32)
-        cv2.line(shadow, tuple(map(int, base + shift)), tuple(map(int, end + shift)), 1.0, int(half * 2))
+        cv2.line(shadow, tuple(map(int, tip + shift)), tuple(map(int, end + shift)), 1.0, int(half * 2))
         shadow = cv2.GaussianBlur(shadow, (0, 0), 2.0)[..., None]
         image = (image * (1.0 - 0.3 * shadow)).astype(np.uint8)
         layer = (layer * (1.0 - 0.3 * shadow)).astype(np.uint8)
+    alpha = rng.uniform(0.55, 1.0)
     out = cv2.addWeighted(layer, alpha, image, 1.0 - alpha, 0.0)
     for _ in range(rng.integers(0, 3)):  # fingers gripping the body, never over the tip
         where = tip + axis * rng.uniform(cone + 14, cone + 50) + side * rng.uniform(-10, 10)
@@ -234,6 +240,7 @@ class Sampler:
             if positives or negatives:
                 self.domains.append(Domain(positives, negatives, clip.region))
         self.labelled = [d for d in self.domains if d.positives]
+        self.hard = []  # (image, true tip or None, wrong peak, contact): mined by the model's own mistakes
         if not self.labelled or not any(d.negatives for d in self.domains):
             raise ValueError('faltam amostras de treino')
 
@@ -241,18 +248,34 @@ class Sampler:
         usable = [d for d in self.domains if d.negatives or d.positives]
         return background(usable[rng.integers(len(usable))], rng)
 
+    def _positive(self, rng):
+        """Touch and hover equally often, so the contact head cannot win by guessing the majority."""
+        positives = self.labelled[rng.integers(len(self.labelled))].positives
+        groups = [g for g in ([p for p in positives if p[2] == c] for c in ('touch', 'hover', None)) if g]
+        group = groups[rng.integers(len(groups))]
+        return group[rng.integers(len(group))]
+
     def sample(self, rng):
         kind = rng.random()
         target = rng.uniform(16, CROP - 16, 2)
         tip, contact = None, None
-        if kind < 0.40:
-            positives = self.labelled[rng.integers(len(self.labelled))].positives
-            image, center, raw_contact = positives[rng.integers(len(positives))]
+        if self.hard and kind < 0.25:  # a crop around a place where the model wrongly saw a tip
+            image, true_tip, peak, raw_contact = self.hard[rng.integers(len(self.hard))]
+            matrix = warp_matrix(peak, target, rng.uniform(-math.pi, math.pi), rng.uniform(0.6, 1.5),
+                                 rng.choice([-1, 1]))
+            image = cv2.warpAffine(image, matrix, (CROP, CROP), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+            if true_tip is not None:
+                moved = matrix[:, :2] @ true_tip + matrix[:, 2]
+                if np.all(moved > 8) and np.all(moved < CROP - 8):
+                    tip, contact = moved, {'touch': 1.0, 'hover': 0.0}.get(raw_contact)
+            return photometric(image, rng), tip, contact
+        if kind < 0.55:
+            image, center, raw_contact = self._positive(rng)
             image = warp(image, center, target, rng.uniform(-math.pi, math.pi), rng.uniform(0.5, 1.6),
                          rng.choice([-1, 1]))
             tip = target
             contact = {'touch': 1.0, 'hover': 0.0}.get(raw_contact)
-        elif kind < 0.75:
+        elif kind < 0.8:
             image, tip = draw_instrument(self._background(rng), target, rng), target
         else:
             image = self._background(rng)

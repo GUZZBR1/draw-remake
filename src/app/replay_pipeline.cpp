@@ -130,8 +130,8 @@ ReplaySummary runReplay(FrameSource& source,
             contact_assessment = assessed;
         }
 
+        std::vector<InkEvent> events;
         if (pen_observation.has_value() && contact_assessment.has_value() && modules.ink != nullptr) {
-            std::vector<InkEvent> events;
             {
                 const auto ink_measurement = telemetry.measure(Stage::Ink);
                 events = modules.ink->update(*pen_observation, *contact_assessment);
@@ -144,11 +144,20 @@ ReplaySummary runReplay(FrameSource& source,
             }
         }
 
+        const ReplayFrameSnapshot snapshot{*frame, state,
+                                           pen_observation.has_value() ? &*pen_observation : nullptr,
+                                           contact_assessment.has_value() ? &*contact_assessment : nullptr,
+                                           modules.ink};
+        if (modules.commit_trigger != nullptr) {
+            const auto commit = modules.commit_trigger->update(frame->sequence, frame->timestamp_ns, events,
+                                                               snapshot.pen);
+            if (commit.has_value()) {
+                ++summary.stroke_commits;
+                output.writeStrokeCommit(*commit, modules.commit_crop ? modules.commit_crop(*commit, snapshot) : "");
+            }
+        }
         if (modules.frame_observer) {
-            modules.frame_observer(ReplayFrameSnapshot{*frame, state,
-                                                       pen_observation.has_value() ? &*pen_observation : nullptr,
-                                                       contact_assessment.has_value() ? &*contact_assessment : nullptr,
-                                                       modules.ink});
+            modules.frame_observer(snapshot);
         }
     }
 

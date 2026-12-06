@@ -68,6 +68,21 @@ void JsonlWriter::writeContactAssessment(const ContactAssessment& assessment) {
     writeRawLine(line.str());
 }
 
+void JsonlWriter::writeStrokeCommit(const StrokeCommitEvent& commit, std::string_view crop_path) {
+    std::ostringstream line;
+    line << std::fixed << std::setprecision(6);
+    line << "{\"type\":\"stroke_commit\",\"commit_id\":" << commit.commit_id << ",\"sequence\":" << commit.sequence
+         << ",\"timestamp_ns\":" << commit.timestamp_ns << ",\"bbox_normalized\":["
+         << static_cast<double>(commit.bbox_normalized.x1) << ',' << static_cast<double>(commit.bbox_normalized.y1) << ','
+         << static_cast<double>(commit.bbox_normalized.x2) << ',' << static_cast<double>(commit.bbox_normalized.y2)
+         << "],\"point_count\":" << commit.point_count;
+    if (!crop_path.empty()) {
+        line << ",\"crop\":\"" << crop_path << '"';
+    }
+    line << "}\n";
+    writeRawLine(line.str());
+}
+
 void JsonlWriter::writeInkEvent(const InkEvent& event) {
     std::string_view kind = "unknown";
     switch (event.kind) {

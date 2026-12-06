@@ -61,6 +61,30 @@ def detect(model, image):
             (y + float(offset[0, 1, y, x])) * data.STRIDE, float(contact.flatten()[index]))
 
 
+@torch.no_grad()
+def mine(model, sampler, floor=0.3, radius=8.0):
+    """Wrong peaks of the model on its own training frames: a peak above `floor` farther than `radius`
+    model pixels from the labelled tip (or anywhere on a tip-free frame) is a hard negative."""
+    device = next(model.parameters()).device
+    hard = []
+    for domain in sampler.domains:
+        x0, y0, w, h = (int(v) for v in domain.region)
+        for image, tip, contact in [*domain.positives, *((f, None, None) for f in domain.negatives)]:
+            crop = image[y0:y0 + h, x0:x0 + w]
+            h8, w8 = (crop.shape[0] // 8) * 8, (crop.shape[1] // 8) * 8
+            tensor = torch.from_numpy(crop[:h8, :w8].transpose(2, 0, 1).copy()).float().to(device)[None] / 255
+            heat = model(tensor)[0][0, 0].cpu().numpy().copy()
+            for _ in range(3):
+                y, x = np.unravel_index(heat.argmax(), heat.shape)
+                if heat[y, x] < floor:
+                    break
+                peak = np.array([x0 + (x + 0.5) * data.STRIDE, y0 + (y + 0.5) * data.STRIDE])
+                if tip is None or np.linalg.norm(peak - tip) > radius:
+                    hard.append((image, tip, peak, contact))
+                heat[max(0, y - 3):y + 4, max(0, x - 3):x + 4] = 0
+    return hard
+
+
 def crop_of(clip, sequence):
     x0, y0, w, h = (int(v) for v in clip.region)
     return clip.frames[sequence][y0:y0 + h, x0:x0 + w], x0, y0
@@ -207,8 +231,19 @@ def main():
     model = TipNet().to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=3e-3, weight_decay=1e-2)
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer, 3e-3, total_steps=args.iterations)
-    best, best_state = None, None
-    for step, (images, heat, offset, mask, truth_contact, contact_mask) in enumerate(loader, 1):
+    best, best_state, step, iterator = None, None, 0, iter(loader)
+    while step < args.iterations:
+        if step == args.iterations // 2:  # second half: also train on the model's own false peaks
+            model.eval()
+            sampler.hard = mine(model, sampler)
+            print(f'mined {len(sampler.hard)} hard negatives', flush=True)
+            del iterator, loader
+            loader = torch.utils.data.DataLoader(Stream(sampler, args.seed + 1), batch_size=48, num_workers=num_workers,
+                                                 pin_memory=(device.type == 'cuda'),
+                                                 persistent_workers=(num_workers > 0))
+            iterator = iter(loader)
+        step += 1
+        images, heat, offset, mask, truth_contact, contact_mask = next(iterator)
         model.train()
         images = images.to(device).float() / 255
         heat, offset, mask = heat.to(device), offset.to(device), mask.to(device)
@@ -227,8 +262,6 @@ def main():
                   f'median={np.median(errors) if len(errors) else float("nan"):.1f}px', flush=True)
             if best is None or key > best:
                 best, best_state = key, {k: v.clone() for k, v in model.state_dict().items()}
-        if step >= args.iterations:
-            break
     model.load_state_dict(best_state)
     model.eval()
 
