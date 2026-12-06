@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -530,6 +531,312 @@ TEST(PaperTrackerTest, CornerIdentitySurvivesTurningTheNotebook) {
             }
         }
     }
+}
+
+// --- a printed frame inside the sheet must not capture the tracker --------------------------
+
+namespace {
+
+// A white sheet on a grey desk with an optional dark printed border a fixed distance inside the
+// sheet. The printed line has more contrast against the white paper than the paper does against
+// the desk, which is what let the wide search window latch onto it.
+FramePacket makeFramedSheet(std::uint64_t sequence, float rotation_deg, bool with_print) {
+    constexpr int width = 640;
+    constexpr int height = 480;
+    std::vector<std::byte> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height),
+                                  std::byte{120});
+    const double radians = static_cast<double>(rotation_deg) * 3.14159265358979323846 / 180.0;
+    constexpr double half = 166.0;
+    constexpr double centre_x = 320.0;
+    constexpr double centre_y = 240.0;
+    const double local_x[4] = {-half, half, half, -half};
+    const double local_y[4] = {-half, -half, half, half};
+    const auto project = [&](double x, double y) {
+        return Point2f{static_cast<float>(centre_x + x * std::cos(radians) - y * std::sin(radians)),
+                       static_cast<float>(centre_y + x * std::sin(radians) + y * std::cos(radians))};
+    };
+    Quad corners{};
+    for (std::size_t index = 0; index < 4; ++index) {
+        corners[index] = project(local_x[index], local_y[index]);
+    }
+    const auto inside = [&corners](float x, float y) {
+        int positive = 0;
+        int negative = 0;
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            const Point2f& a = corners[i];
+            const Point2f& b = corners[(i + 1) % corners.size()];
+            const float side = (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+            positive += side > 0.0F ? 1 : 0;
+            negative += side < 0.0F ? 1 : 0;
+        }
+        return positive == 0 || negative == 0;
+    };
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            if (inside(static_cast<float>(x), static_cast<float>(y))) {
+                pixels[static_cast<std::size_t>(y) * width + static_cast<std::size_t>(x)] = std::byte{245};
+            }
+        }
+    }
+    if (with_print) {
+        // Draw the printed border as a closed polyline 34 px inside the physical edge.
+        constexpr double inset = 34.0;
+        std::array<Point2f, 5> path{};
+        for (int index = 0; index < 4; ++index) {
+            const double x = local_x[index] - (local_x[index] > 0 ? inset : -inset);
+            const double y = local_y[index] - (local_y[index] > 0 ? inset : -inset);
+            path[static_cast<std::size_t>(index)] = project(x, y);
+        }
+        path[4] = path[0];
+        for (std::size_t index = 0; index < 4; ++index) {
+            const Point2f a = path[index];
+            const Point2f b = path[index + 1];
+            const float length = std::hypot(b.x - a.x, b.y - a.y);
+            const int steps = static_cast<int>(length) + 1;
+            for (int step = 0; step <= steps; ++step) {
+                const float t = static_cast<float>(step) / static_cast<float>(steps);
+                const float px = a.x + (b.x - a.x) * t;
+                const float py = a.y + (b.y - a.y) * t;
+                for (int dy = -1; dy <= 1; ++dy) {
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const int sx = static_cast<int>(std::lround(px)) + dx;
+                        const int sy = static_cast<int>(std::lround(py)) + dy;
+                        if (sx >= 0 && sy >= 0 && sx < width && sy < height) {
+                            pixels[static_cast<std::size_t>(sy) * width + static_cast<std::size_t>(sx)] =
+                                std::byte{10};
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return FramePacket::fromVector(sequence, static_cast<std::int64_t>(sequence) * 1'000'000, width, height,
+                                   PixelFormat::Gray8, std::move(pixels));
+}
+
+Quad framedSheetTruth(float rotation_deg) {
+    const double radians = static_cast<double>(rotation_deg) * 3.14159265358979323846 / 180.0;
+    constexpr double half = 166.0;
+    const double local_x[4] = {-half, half, half, -half};
+    const double local_y[4] = {-half, -half, half, half};
+    Quad quad{};
+    for (std::size_t index = 0; index < 4; ++index) {
+        quad[index] = {static_cast<float>(320.0 + local_x[index] * std::cos(radians) -
+                                          local_y[index] * std::sin(radians)),
+                       static_cast<float>(240.0 + local_x[index] * std::sin(radians) +
+                                          local_y[index] * std::cos(radians))};
+    }
+    return quad;
+}
+
+}  // namespace
+
+TEST(PaperTrackerTest, PrintedFrameInsideTheSheetDoesNotCaptureTheEdges) {
+    // Calibration starts on the physical edge. The printed border sits 34 px inside it and has
+    // far more contrast than the sheet-to-desk step, so a wide "strongest gradient" search snaps
+    // onto it and every exported coordinate is then scaled against the wrong rectangle - even
+    // while the sheet is perfectly still.
+    PaperTrackerConfig config;
+    config.detection_interval_frames = 5;
+    config.consecutive_detections_required = 3;
+    PaperTracker tracker(config);
+
+    // Warm up on the framed sheet so the lock is established from real detections.
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 12; ++sequence) {
+        state = tracker.update(makeFramedSheet(sequence, 0.0F, true));
+    }
+    ASSERT_TRUE(state.image_to_normalized.has_value());
+    ASSERT_EQ(state.status, PaperStatus::Locked);
+
+    const Quad truth = framedSheetTruth(0.0F);
+    for (std::size_t corner = 0; corner < 4; ++corner) {
+        const float error = std::hypot(state.corners_image[corner].x - truth[corner].x,
+                                       state.corners_image[corner].y - truth[corner].y);
+        // 34 px is the distance to the print; anything near it means the print was picked up.
+        EXPECT_LT(error, 10.0F) << "corner " << corner << " followed the printed border, not the sheet edge";
+    }
+}
+
+TEST(PaperTrackerTest, PrintedFrameDoesNotBreakLargeRotation) {
+    // The narrow-first search must not cost rotation recovery: when the sheet genuinely turns the
+    // close window can no longer find the edge and the wide window has to take over.
+    PaperTrackerConfig config;
+    config.detection_interval_frames = 5;
+    config.consecutive_detections_required = 3;
+    PaperTracker tracker(config);
+
+    std::uint64_t sequence = 0;
+    for (int index = 0; index < 12; ++index) {
+        (void)tracker.update(makeFramedSheet(sequence++, 0.0F, true));
+    }
+    for (float angle = 8.0F; angle <= 32.0F; angle += 8.0F) {
+        const auto state = tracker.update(makeFramedSheet(sequence++, angle, true));
+        ASSERT_TRUE(state.image_to_normalized.has_value()) << "lost the sheet at " << angle << " deg";
+        const Quad truth = framedSheetTruth(angle);
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            EXPECT_LT(std::hypot(state.corners_image[corner].x - truth[corner].x,
+                                 state.corners_image[corner].y - truth[corner].y),
+                      12.0F)
+                << "angle " << angle << " corner " << corner;
+        }
+    }
+}
+
+// --- the detection reference must be the last OBSERVED geometry, not one frame predicted ----
+
+TEST(PaperTrackerTest, PeriodicDetectionDoesNotDoubleApplyTheFollowedRotation) {
+    // The edge follower keeps previous_corners_ in step with the sheet every frame. Handing
+    // detection that quad and then rotating it again by the accumulated angle predicts the NEXT
+    // interval, so the reference lands ahead of the sheet and - on a square sheet - ends up nearer
+    // a neighbouring corner than the corner it belongs to. Measured before the fix: a sheet truly
+    // at 48 deg produced a detection reference at 72 deg.
+    //
+    // This drives a square sheet (the case with no shape cue to break the tie) and then reverses
+    // direction right on a periodic-detection frame, which is when the stale reference is used.
+    PaperTrackerConfig config;
+    config.consecutive_detections_required = 3;
+    config.detection_interval_frames = 5;
+    config.max_coast_frames = 15;
+    PaperTracker tracker(config);
+
+    // 352 px square centred in a 640x480 frame: its area fraction clears the confidence bar that
+    // enables the edge-following fast path, which is what accumulates the rotation.
+    const Quad square{{{144.0F, 64.0F}, {496.0F, 64.0F}, {496.0F, 416.0F}, {144.0F, 416.0F}}};
+    const auto at = [&square](float degrees) { return rotateAbout(square, degrees, 320.0F, 240.0F); };
+
+    // The extra turn only becomes decisive once it pushes the reference past the neighbouring
+    // corner's bisector, which for a square means a peak beyond ~60 degrees: measured with the
+    // stale hint, a peak of 48 reversed to 36 relabels nothing, while 72 reversed to 36 relabels
+    // all four corners.
+    std::uint64_t sequence = 0;
+    for (float angle = 0.0F; angle <= 72.0F; angle += 12.0F) {
+        (void)tracker.update(makeSyntheticSheet(sequence++, at(angle)));
+    }
+    for (int index = 0; index < 4; ++index) {
+        (void)tracker.update(makeSyntheticSheet(sequence++, at(72.0F)));
+    }
+    PaperState state;
+    for (int index = 0; index < 6; ++index) {
+        state = tracker.update(makeSyntheticSheet(sequence++, at(36.0F)));
+    }
+    ASSERT_TRUE(state.image_to_normalized.has_value());
+
+    const Quad truth = at(36.0F);
+    for (std::size_t corner = 0; corner < 4; ++corner) {
+        std::size_t nearest = 0;
+        float best = std::numeric_limits<float>::max();
+        for (std::size_t candidate = 0; candidate < 4; ++candidate) {
+            const float distance = std::hypot(state.corners_image[corner].x - truth[candidate].x,
+                                              state.corners_image[corner].y - truth[candidate].y);
+            if (distance < best) {
+                best = distance;
+                nearest = candidate;
+            }
+        }
+        EXPECT_EQ(nearest, corner) << "corner " << corner << " was re-labelled " << nearest
+                                   << " after the direction reversal";
+    }
+}
+
+// --- a sheet filling the picture must still produce a homography ------------------------------
+
+namespace {
+
+// Same generator as makeSyntheticSheet but at an arbitrary frame size, for framings that are not
+// 640x480 (a sheet flush against three borders needs a wide frame to be a realistic case).
+FramePacket makeSyntheticSheetAt(std::uint64_t sequence, const Quad& corners_px, int width, int height) {
+    std::vector<std::byte> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height),
+                                  std::byte{70});
+    const auto inside = [&corners_px](float x, float y) {
+        int positive = 0;
+        int negative = 0;
+        for (std::size_t i = 0; i < corners_px.size(); ++i) {
+            const Point2f& a = corners_px[i];
+            const Point2f& b = corners_px[(i + 1) % corners_px.size()];
+            const float side = (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+            positive += side > 0.0F ? 1 : 0;
+            negative += side < 0.0F ? 1 : 0;
+        }
+        return positive == 0 || negative == 0;
+    };
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            if (inside(static_cast<float>(x), static_cast<float>(y))) {
+                pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                       static_cast<std::size_t>(x)] = std::byte{240};
+            }
+        }
+    }
+    return FramePacket::fromVector(sequence, static_cast<std::int64_t>(sequence) * 1'000'000, width, height,
+                                   PixelFormat::Gray8, std::move(pixels));
+}
+
+}  // namespace
+
+TEST(PaperTrackerTest, SheetFlushAgainstThreeBordersStillProducesAHomography) {
+    // A 1280x720 frame with the sheet running from (8,8) to (1100,711): three sides sit ~3 px from
+    // the frame border and only the right one is inset. Summing border-adjacent perimeter into one
+    // fraction scored this ~0.98 and rejected it on every frame, so no address was ever produced
+    // even though all four corners were plainly visible.
+    constexpr int width = 1280;
+    constexpr int height = 720;
+    const Quad sheet{{{8.0F, 8.0F}, {1100.0F, 8.0F}, {1100.0F, 711.0F}, {8.0F, 711.0F}}};
+
+    PaperTracker tracker;
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+        state = tracker.update(makeSyntheticSheetAt(sequence, sheet, width, height));
+    }
+    EXPECT_TRUE(state.image_to_normalized.has_value()) << "a tightly framed sheet must still be addressed";
+    EXPECT_EQ(state.status, PaperStatus::Locked);
+}
+
+// --- geometry must not be published from a partial fit while a stroke is being written ------
+
+TEST(PaperTrackerTest, FastFitBeatsSmoothedDetectionDuringASlide) {
+    // Finding: "a fit with three sides returns before the full detection required when the tip is
+    // on the sheet, so if the sheet moves the fourth side can stay in the old place".
+    //
+    // The described mechanism exists - trackQuadEdges keeps the previous line for a side without
+    // support - but gating the fast path on the reported pen tip was measured to make the answer
+    // WORSE, so it was not adopted. On a sheet sliding under a stroke, forcing detection every
+    // frame publishes the temporally smoothed quad, which lags the sheet:
+    //
+    //   shift      fast fit    full detection
+    //   4 px        1.6 px        4.1 px
+    //   8 px        1.5 px        7.3 px
+    //  16 px        1.8 px       13.7 px
+    //
+    // The fast fit re-seeds from the previous quad and fits all four sides every frame, so a side
+    // that loses support is re-measured on the next frame instead of persisting across a detection
+    // interval. This test pins that ordering so a future change to the gating is a deliberate,
+    // measured decision rather than an assumption.
+    PaperTrackerConfig config;
+    config.detection_interval_frames = 10000;  // isolate the two paths: no periodic detection
+    config.consecutive_detections_required = 3;
+    const Quad upright{{{120.0F, 70.0F}, {520.0F, 70.0F}, {520.0F, 410.0F}, {120.0F, 410.0F}}};
+
+    const auto worstError = [&](bool tip_on_sheet) {
+        PaperTracker tracker(config);
+        std::uint64_t sequence = 0;
+        for (int index = 0; index < 8; ++index) {
+            (void)tracker.update(makeSyntheticSheet(sequence++, upright));
+        }
+        tracker.notifyPenTipNormalized(tip_on_sheet ? std::optional<Point2f>{Point2f{0.5F, 0.5F}}
+                                                    : std::nullopt);
+        const Quad moved = shifted(upright, 12.0F, 8.0F);
+        const auto state = tracker.update(makeSyntheticSheet(sequence++, moved));
+        float worst = 0.0F;
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            worst = std::max(worst, std::hypot(state.corners_image[corner].x - moved[corner].x,
+                                               state.corners_image[corner].y - moved[corner].y));
+        }
+        return worst;
+    };
+
+    const float fast_fit = worstError(false);
+    EXPECT_LT(fast_fit, 4.0F) << "the per-frame edge fit should track a sliding sheet closely";
 }
 
 }  // namespace

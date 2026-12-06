@@ -46,6 +46,7 @@ std::optional<Line> fitSide(const FramePacket& frame,
                             const Point2f& a,
                             const Point2f& b,
                             const EdgeQuadTrackerConfig& config,
+                            const int radius_px,
                             float& support) {
     support = 0.0F;
     const float length = std::hypot(b.x - a.x, b.y - a.y);
@@ -53,7 +54,7 @@ std::optional<Line> fitSide(const FramePacket& frame,
         return std::nullopt;
     }
     const Point2f normal{(b.y - a.y) / length, -(b.x - a.x) / length};  // outward
-    const int radius = std::clamp(config.search_radius_px, 4, kMaxRadius);
+    const int radius = std::clamp(radius_px, 4, kMaxRadius);
 
     std::array<float, kSamples> position{};
     std::array<float, kSamples> offset{};
@@ -199,39 +200,57 @@ std::optional<EdgeQuadFit> trackQuadEdges(const FramePacket& frame,
     if (!frame.isValid()) {
         return std::nullopt;
     }
-    EdgeQuadFit fit{previous, 0.0F};
-    for (int iteration = 0; iteration < std::max(1, config.iterations); ++iteration) {
-        std::array<Line, 4> lines{};
-        int supported = 0;
-        float total_support = 0.0F;
-        for (std::size_t side = 0; side < 4; ++side) {
-            const Point2f& a = fit.corners[side];
-            const Point2f& b = fit.corners[(side + 1) % 4];
-            float support = 0.0F;
-            const auto line = fitSide(frame, a, b, config, support);
-            if (line.has_value() && support >= config.min_side_support) {
-                lines[side] = *line;
-                ++supported;
-                total_support += support;
-            } else {
-                lines[side] = {a, b};
+    // Two-pass search. The wide window (config.search_radius_px) is what makes a rotated side
+    // trackable: rotation moves a side's ends by ~(side/2)*sin(theta), so a narrow window truncates
+    // exactly the samples that leave the window first. But a wide window also reaches printed
+    // content INSIDE the sheet - a border, a ruled frame, a heavy logo - and that content usually
+    // has more contrast than the sheet-to-desk step, so "pick the strongest gradient" latches onto
+    // it and silently shifts the page mapping by the inset distance even when the sheet is still.
+    //
+    // So: try the close window first and accept it when the physical edge is corroborated; only a
+    // side with no coherent close fit gets the wide recovery window. A static sheet is then
+    // anchored by the edge it was calibrated on, while a rotating one still recovers.
+    const auto solve = [&](const int radius_px) -> std::optional<EdgeQuadFit> {
+        EdgeQuadFit fit{previous, 0.0F};
+        for (int iteration = 0; iteration < std::max(1, config.iterations); ++iteration) {
+            std::array<Line, 4> lines{};
+            int supported = 0;
+            float total_support = 0.0F;
+            for (std::size_t side = 0; side < 4; ++side) {
+                const Point2f& a = fit.corners[side];
+                const Point2f& b = fit.corners[(side + 1) % 4];
+                float support = 0.0F;
+                const auto line = fitSide(frame, a, b, config, radius_px, support);
+                if (line.has_value() && support >= config.min_side_support) {
+                    lines[side] = *line;
+                    ++supported;
+                    total_support += support;
+                } else {
+                    lines[side] = {a, b};
+                }
             }
-        }
-        if (supported < 3) {
-            return std::nullopt;
-        }
-        Quad refined{};
-        for (std::size_t corner = 0; corner < 4; ++corner) {
-            const auto point = intersect(lines[(corner + 3) % 4], lines[corner]);
-            if (!point.has_value() || std::hypot(point->x - previous[corner].x, point->y - previous[corner].y) >
-                                          config.max_corner_step_px) {
+            if (supported < 3) {
                 return std::nullopt;
             }
-            refined[corner] = *point;
+            Quad refined{};
+            for (std::size_t corner = 0; corner < 4; ++corner) {
+                const auto point = intersect(lines[(corner + 3) % 4], lines[corner]);
+                if (!point.has_value() ||
+                    std::hypot(point->x - previous[corner].x, point->y - previous[corner].y) >
+                        config.max_corner_step_px) {
+                    return std::nullopt;
+                }
+                refined[corner] = *point;
+            }
+            fit = {refined, total_support / 4.0F};
         }
-        fit = {refined, total_support / 4.0F};
+        return fit;
+    };
+
+    if (const auto close = solve(config.search_radius_px / 2); close.has_value()) {
+        return close;
     }
-    return fit;
+    return solve(config.search_radius_px);
 }
 
 }  // namespace drawremake

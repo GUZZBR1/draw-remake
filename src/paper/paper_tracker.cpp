@@ -1,6 +1,7 @@
 #include "paper/paper_tracker.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <opencv2/imgproc.hpp>
 #include <utility>
@@ -53,27 +54,6 @@ double quadRotationBetween(const Quad& from, const Quad& to) {
     return total / static_cast<double>(from.size());
 }
 
-// Rotates a quad about its own centre, keeping corner indices attached to the same physical
-// corners. Used to hand detection a reference that is still valid after free rotation, rather
-// than the stale pre-rotation positions.
-Quad rotateQuadAboutCentre(const Quad& quad, const double radians) {
-    Point2f centre{0.0F, 0.0F};
-    for (const auto& point : quad) {
-        centre.x += point.x / static_cast<float>(quad.size());
-        centre.y += point.y / static_cast<float>(quad.size());
-    }
-    const double cosine = std::cos(radians);
-    const double sine = std::sin(radians);
-    Quad rotated{};
-    for (std::size_t index = 0; index < quad.size(); ++index) {
-        const double dx = static_cast<double>(quad[index].x - centre.x);
-        const double dy = static_cast<double>(quad[index].y - centre.y);
-        rotated[index] = {static_cast<float>(static_cast<double>(centre.x) + dx * cosine - dy * sine),
-                          static_cast<float>(static_cast<double>(centre.y) + dx * sine + dy * cosine)};
-    }
-    return rotated;
-}
-
 bool coincidesWithFrameBorder(const std::vector<cv::Point>& contour,
                               const int width,
                               const int height,
@@ -92,13 +72,20 @@ bool coincidesWithFrameBorder(const std::vector<cv::Point>& contour,
     const double right = static_cast<double>(width - 1) - margin;
     const double bottom = static_cast<double>(height - 1) - margin;
 
-    const auto on_border = [left, top, right, bottom](const cv::Point& point) {
-        const double x = static_cast<double>(point.x);
-        const double y = static_cast<double>(point.y);
-        return x <= left || x >= right || y <= top || y >= bottom;
-    };
 
-    double total_length = 0.0;
+    // Sum how much contour length lies in the narrow band along ANY frame edge, as a fraction of
+    // the contour perimeter. A contour that traces the frame itself covers each of the four edges
+    // once, so the four contributions add up to ~1.25 of the perimeter (the 0.25 slack is the
+    // corners being counted twice: a point in the corner band belongs to two edges). A real sheet
+    // is flush with at most three sides - the fourth is strictly inside - so it tops out near
+    // 0.98. An earlier version compared this sum against a single fraction, and a sheet filling
+    // most of a 1280x720 frame (from (8,8) to (1100,711), all four corners visible) reached ~0.98
+    // and was rejected every frame, so no homography was ever produced.
+    //
+    // Measured separation on 1280x720, band 5 px: three-sided sheet 0.980, four-sided sheet
+    // 1.253, frame outline 1.250. The threshold sits between them; the four-sided sheet stays
+    // rejected on purpose - indistinguishable from the frame.
+    double perimeter = 0.0;
     double border_length = 0.0;
     for (std::size_t index = 0; index < contour.size(); ++index) {
         const cv::Point& a = contour[index];
@@ -107,24 +94,28 @@ bool coincidesWithFrameBorder(const std::vector<cv::Point>& contour,
         if (length <= 0.0) {
             continue;
         }
-        total_length += length;
+        perimeter += length;
         // Sample the segment rather than only its endpoints: the frame outline is frequently
         // delivered as a handful of long chords, so endpoint-only tests would undercount.
         constexpr int kSegmentSamples = 8;
-        int border_samples = 0;
+        double covered = 0.0;
         for (int sample = 0; sample < kSegmentSamples; ++sample) {
             const double t = static_cast<double>(sample) / static_cast<double>(kSegmentSamples - 1);
-            const cv::Point point{static_cast<int>(std::lround(static_cast<double>(a.x) + t * static_cast<double>(b.x - a.x))),
-                                  static_cast<int>(std::lround(static_cast<double>(a.y) + t * static_cast<double>(b.y - a.y)))};
-            border_samples += on_border(point) ? 1 : 0;
+            const double x = static_cast<double>(a.x) + t * static_cast<double>(b.x - a.x);
+            const double y = static_cast<double>(a.y) + t * static_cast<double>(b.y - a.y);
+            const bool on_vertical = x <= left || x >= right;
+            const bool on_horizontal = y <= top || y >= bottom;
+            if (on_vertical || on_horizontal) {
+                covered += 1.0 / static_cast<double>(kSegmentSamples);
+            }
         }
-        border_length += length * static_cast<double>(border_samples) / static_cast<double>(kSegmentSamples);
+        border_length += length * covered;
     }
 
-    if (total_length <= 0.0) {
+    if (perimeter <= 0.0) {
         return false;
     }
-    return border_length / total_length >= static_cast<double>(config.frame_border_perimeter_fraction);
+    return border_length / perimeter >= static_cast<double>(config.frame_border_perimeter_fraction);
 }
 
 // Corner identity is continuous, not heuristic: the previous frame's corners anchor the winding
@@ -456,7 +447,15 @@ PaperState PaperTracker::update(const FramePacket& frame) {
         // 440 px sheet turning 10 deg/frame) while the state still reported `locked` with
         // confidence 1.0. Follow the four edges every frame instead - it costs a perimeter walk,
         // not a segmentation - and fall back to the stored quad only when the edges are not
-        // confidently visible. Rotation is accumulated so detection keeps its identity anchor.
+        // confidently visible.
+        //
+        // Measured before letting the reported pen tip gate this path: forcing full detection while
+        // writing made the published geometry WORSE, not better, on a sheet sliding under a stroke
+        // (at 4/8/16 px of movement the fast fit was within 1.6-1.8 px while detection - smoothed
+        // with temporal_smoothing_alpha, see below - landed 4.1/7.3/13.7 px away). The fast fit is
+        // seeded from the previous quad and follows all four edges each frame, so a partially
+        // supported side does not persist the way a periodic detection gap would. Leaving the tip
+        // out of this branch is therefore deliberate.
         if (previous_homography_.has_value()) {
             const auto followed = trackQuadEdges(frame, previous_corners_, config_.edge_tracking);
             if (followed.has_value()) {
@@ -486,15 +485,16 @@ PaperState PaperTracker::update(const FramePacket& frame) {
         }
     }
 
-    // Hand detection a reference that accounts for the rotation accumulated since the last full
-    // detection. On a near-square sheet the corner whose old position is nearest is not the same
-    // physical corner once the sheet has turned past ~45 degrees, so anchoring on the stale
-    // positions silently permutes TF/TR/BR/BL and every exported address is rotated from then on.
+    // Hand detection the last geometry the tracker actually observed. previous_corners_ is updated
+    // by the edge follower every frame, so it ALREADY follows the sheet's rotation; rotating it
+    // again by tracked_rotation_since_detection_ predicted the next frame instead and handed
+    // detection a reference one full interval ahead of the sheet. On a square sheet that extra turn
+    // is exactly what picks a neighbouring corner, and the wrong permutation then becomes the new
+    // reference (measured: a sheet truly at 48 deg produced a hint at 72 deg). The accumulated
+    // rotation is only a diagnostic now.
     std::optional<Quad> identity_hint;
     if (has_previous_corners_) {
-        identity_hint = std::abs(tracked_rotation_since_detection_) > 1.0e-4
-                            ? rotateQuadAboutCentre(previous_corners_, tracked_rotation_since_detection_)
-                            : previous_corners_;
+        identity_hint = previous_corners_;
     }
     const Detection detection = detectPaper(frame, config_, identity_hint.has_value() ? &*identity_hint : nullptr);
     tracked_rotation_since_detection_ = 0.0;

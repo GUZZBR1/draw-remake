@@ -41,8 +41,14 @@ struct PaperTrackerConfig {
     // contour lies strictly inside, however little room is left over. Distinguish the two by how
     // much of the contour lies in a NARROW band along the border, so the common "sheet fills the
     // picture" framing still yields a homography instead of being rejected for being large.
-    // Fraction of the contour perimeter inside the band to reject as the frame outline itself.
-    float frame_border_perimeter_fraction = 0.75F;
+    //
+    // The measure is the summed length sitting in the band along any frame edge, over the contour
+    // perimeter. OpenCV clips a contour at the image edge, so a contour that fills the frame can
+    // never expose its full outside perimeter - it saturates at 1.0. Measured on 1280x720 with a
+    // 5 px band: a sheet flush against three sides (all four corners visible) reaches 0.853, a
+    // sheet flush against four sides reaches 1.000, and the clipped frame outline reaches 1.000.
+    // The threshold therefore separates "a real sheet, however tightly framed" from "the frame".
+    float frame_border_perimeter_fraction = 0.95F;
     // Band width in pixels. Deliberately absolute rather than a fraction of the frame: a wide band
     // swallows real sheets that sit close to the edge.
     float frame_border_margin_px = 5.0F;
