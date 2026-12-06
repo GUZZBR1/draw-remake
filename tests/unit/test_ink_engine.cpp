@@ -4,6 +4,7 @@
 
 #include "contact/contact_classifier.hpp"
 #include "ink/ink_engine.hpp"
+#include "ink/stroke_commit_trigger.hpp"
 #include "tracking/pen_tracker.hpp"
 
 namespace {
@@ -86,6 +87,37 @@ TEST(InkEngineTest, SuppressesSubPixelDuplicateNormalizedPoints) {
 
     ASSERT_EQ(ink.strokes().size(), 1U);
     EXPECT_EQ(ink.strokes()[0].points.size(), 2U);
+}
+
+TEST(StrokeCommitTriggerTest, EmitsSingleCommitAfterSettleAndPenExit) {
+    InkEngine ink;
+    drawremake::StrokeCommitTrigger trigger(
+        drawremake::StrokeCommitConfig{.settle_duration_ns = 500'000'000, .min_points = 3});
+
+    std::vector<Point2f> pts{{0.20F, 0.30F}, {0.25F, 0.32F}, {0.30F, 0.35F}};
+    for (std::size_t i = 0; i < pts.size(); ++i) {
+        const auto p = pen(i, pts[i]);
+        const auto events = ink.update(p, contact(i, ContactState::Touch, true));
+        EXPECT_FALSE(trigger.update(i, p.timestamp_ns, events, &p).has_value());
+    }
+
+    // After settle duration, pen is still resting inside the bbox -> hold commit.
+    const auto pen_inside = pen(40, {0.26F, 0.33F});
+    EXPECT_FALSE(trigger.update(40, pen_inside.timestamp_ns, {}, &pen_inside).has_value());
+
+    // Pen moves away -> commit fires immediately with exact normalized bbox.
+    const auto pen_away = pen(41, {0.80F, 0.80F});
+    const auto commit = trigger.update(41, pen_away.timestamp_ns, {}, &pen_away);
+    ASSERT_TRUE(commit.has_value());
+    EXPECT_EQ(commit->commit_id, 1U);
+    EXPECT_EQ(commit->point_count, 3);
+    EXPECT_FLOAT_EQ(commit->bbox_normalized.x1, 0.20F);
+    EXPECT_FLOAT_EQ(commit->bbox_normalized.y1, 0.30F);
+    EXPECT_FLOAT_EQ(commit->bbox_normalized.x2, 0.30F);
+    EXPECT_FLOAT_EQ(commit->bbox_normalized.y2, 0.35F);
+
+    // Subsequent idle frame does not re-emit.
+    EXPECT_FALSE(trigger.update(42, pen(42, {0.80F, 0.80F}).timestamp_ns, {}, &pen_away).has_value());
 }
 
 }  // namespace

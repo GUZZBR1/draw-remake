@@ -29,3 +29,4 @@ __pycache__/
 
 # Anotações pequenas são ground truth versionado
 !data/annotations/*.jsonl
+*:Zone.Identifier
