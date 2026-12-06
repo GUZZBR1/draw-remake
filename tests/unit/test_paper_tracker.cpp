@@ -700,9 +700,12 @@ TEST(PaperTrackerTest, PeriodicDetectionDoesNotDoubleApplyTheFollowedRotation) {
     config.max_coast_frames = 15;
     PaperTracker tracker(config);
 
-    // 352 px square centred in a 640x480 frame: its area fraction clears the confidence bar that
-    // enables the edge-following fast path, which is what accumulates the rotation.
-    const Quad square{{{144.0F, 64.0F}, {496.0F, 64.0F}, {496.0F, 416.0F}, {144.0F, 416.0F}}};
+    // A square centred in a 640x480 frame, small enough to survive the rotation sweep: at 300 px
+    // the half-diagonal is 212 px, under the 240 px available, so no corner leaves the frame. (At
+    // 352 px the half-diagonal is 249 px and the sheet is genuinely cropped, which the detector now
+    // rejects - correctly, but it would make this test measure the wrong thing.) Its area fraction
+    // still clears the confidence bar that enables the edge-following fast path.
+    const Quad square{{{152.0F, 72.0F}, {488.0F, 72.0F}, {488.0F, 408.0F}, {152.0F, 408.0F}}};
     const auto at = [&square](float degrees) { return rotateAbout(square, degrees, 320.0F, 240.0F); };
 
     // The extra turn only becomes decisive once it pushes the reference past the neighbouring
@@ -837,6 +840,103 @@ TEST(PaperTrackerTest, FastFitBeatsSmoothedDetectionDuringASlide) {
 
     const float fast_fit = worstError(false);
     EXPECT_LT(fast_fit, 4.0F) << "the per-frame edge fit should track a sliding sheet closely";
+}
+
+// --- one side pushed out of the close window must still be re-measured -----------------------
+
+TEST(PaperTrackerTest, CalibratedModeRefindsASideBeyondTheCloseWindow) {
+    // The two-pass search accepts the close window as soon as three sides corroborate, keeping the
+    // old line for the fourth. If that fourth side has genuinely moved past the close window, the
+    // stale line becomes the new reference and repeating the fit never recovers it - the tracked
+    // quad then stays wrong even after the sheet stops. Calibrated mode publishes that quad and
+    // the pen tip is normalised through it, so every stroke lands in the wrong place.
+    const Quad base{{{160.0F, 100.0F}, {480.0F, 100.0F}, {480.0F, 380.0F}, {160.0F, 380.0F}}};
+    PaperTrackerConfig config;
+    config.calibrated_corners_normalized = Quad{{{160.0F / 639.0F, 100.0F / 479.0F},
+                                                {480.0F / 639.0F, 100.0F / 479.0F},
+                                                {480.0F / 639.0F, 380.0F / 479.0F},
+                                                {160.0F / 639.0F, 380.0F / 479.0F}}};
+    PaperTracker tracker(config);
+
+    std::uint64_t sequence = 0;
+    for (int index = 0; index < 6; ++index) {
+        (void)tracker.update(makeSyntheticSheet(sequence++, base));
+    }
+
+    // The top edge rises 30 px: outside the close window (24 px), inside the wide one (48 px).
+    Quad moved = base;
+    moved[0].y -= 30.0F;
+    moved[1].y -= 30.0F;
+    for (int index = 0; index < 6; ++index) {
+        const auto state = tracker.update(makeSyntheticSheet(sequence++, moved));
+        ASSERT_TRUE(state.image_to_normalized.has_value()) << "frame " << index;
+        for (const std::size_t corner : {std::size_t{0}, std::size_t{1}}) {
+            EXPECT_NEAR(state.corners_image[corner].y, moved[corner].y, 6.0F)
+                << "frame " << index << " corner " << corner << " kept the pre-move top edge";
+        }
+        // The other three sides were already inside the close window and must stay put.
+        EXPECT_NEAR(state.corners_image[2].x, base[2].x, 6.0F) << "frame " << index;
+        EXPECT_NEAR(state.corners_image[3].x, base[3].x, 6.0F) << "frame " << index;
+    }
+}
+
+// --- a sheet cropped by the frame is not a sheet --------------------------------------------
+
+namespace {
+
+FramePacket makeDeskWithSheet(std::uint64_t sequence, int left, int top, int right, int bottom, int width,
+                              int height) {
+    std::vector<std::byte> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height),
+                                  std::byte{70});
+    for (int y = std::max(0, top); y < std::min(height, bottom); ++y) {
+        for (int x = std::max(0, left); x < std::min(width, right); ++x) {
+            pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                   static_cast<std::size_t>(x)] = std::byte{240};
+        }
+    }
+    return FramePacket::fromVector(sequence, static_cast<std::int64_t>(sequence) * 1'000'000, width, height,
+                                   PixelFormat::Gray8, std::move(pixels));
+}
+
+}  // namespace
+
+TEST(PaperTrackerTest, SheetLeavingTheFrameIsNotTreatedAsAWholeSheet) {
+    // When the sheet runs off the picture, segmentation stops at the image boundary and the
+    // "corners" it reports are the corners of the visible fragment. Publishing those as the sheet
+    // maps the fragment onto the whole unit square, so every exported address and every rectified
+    // crop is computed against a rectangle the camera never saw.
+    constexpr int width = 1280;
+    constexpr int height = 720;
+    struct Case {
+        const char* name;
+        int left;
+        int top;
+        int right;
+        int bottom;
+        bool expect_lock;
+    };
+    const Case cases[] = {
+        {"entirely visible, inset 40 px", 40, 40, 1240, 680, true},
+        // Only the right edge of the sheet is in view.
+        {"cut off on three sides", 300, -400, 1200, 1500, false},
+        // Two sides cut away, two corners fabricated.
+        {"cut off on one side", -200, 100, 900, 620, false},
+    };
+    for (const auto& test : cases) {
+        PaperTracker tracker;
+        PaperState state;
+        for (std::uint64_t sequence = 0; sequence < 6; ++sequence) {
+            state = tracker.update(
+                makeDeskWithSheet(sequence, test.left, test.top, test.right, test.bottom, width, height));
+        }
+        if (test.expect_lock) {
+            EXPECT_TRUE(state.image_to_normalized.has_value()) << test.name;
+            EXPECT_EQ(state.status, PaperStatus::Locked) << test.name;
+        } else {
+            EXPECT_FALSE(state.image_to_normalized.has_value())
+                << test.name << ": a cropped sheet must not produce an address";
+        }
+    }
 }
 
 }  // namespace

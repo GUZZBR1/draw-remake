@@ -210,7 +210,10 @@ std::optional<EdgeQuadFit> trackQuadEdges(const FramePacket& frame,
     // So: try the close window first and accept it when the physical edge is corroborated; only a
     // side with no coherent close fit gets the wide recovery window. A static sheet is then
     // anchored by the edge it was calibrated on, while a rotating one still recovers.
-    const auto solve = [&](const int radius_px) -> std::optional<EdgeQuadFit> {
+    // One refinement pass over the four sides. Sides that the given window cannot corroborate keep
+    // their previous line - but only so the OTHER sides can still refine; a caller that sees fewer
+    // than four corroborated sides knows the quad is not fully measured (see EdgeQuadFit).
+    const auto solve = [&](const int radius_px, const bool widen_missing) -> std::optional<EdgeQuadFit> {
         EdgeQuadFit fit{previous, 0.0F};
         for (int iteration = 0; iteration < std::max(1, config.iterations); ++iteration) {
             std::array<Line, 4> lines{};
@@ -220,7 +223,21 @@ std::optional<EdgeQuadFit> trackQuadEdges(const FramePacket& frame,
                 const Point2f& a = fit.corners[side];
                 const Point2f& b = fit.corners[(side + 1) % 4];
                 float support = 0.0F;
-                const auto line = fitSide(frame, a, b, config, radius_px, support);
+                auto line = fitSide(frame, a, b, config, radius_px, support);
+                // A side this window cannot corroborate still gets the wide window before its old
+                // line is kept: rotation moves ONE side out of the close window at a time, and
+                // keeping that line left the tracked quad frozen on the stale edge for as long as
+                // the sheet stayed put (measured: a 30 px top-edge shift stayed at the old height
+                // for every frame, in calibrated mode, with the sheet perfectly still).
+                if (widen_missing && (!line.has_value() || support < config.min_side_support) &&
+                    radius_px < kMaxRadius) {
+                    float wide_support = 0.0F;
+                    const auto wide = fitSide(frame, a, b, config, kMaxRadius, wide_support);
+                    if (wide.has_value() && wide_support >= config.min_side_support) {
+                        line = wide;
+                        support = wide_support;
+                    }
+                }
                 if (line.has_value() && support >= config.min_side_support) {
                     lines[side] = *line;
                     ++supported;
@@ -242,15 +259,19 @@ std::optional<EdgeQuadFit> trackQuadEdges(const FramePacket& frame,
                 }
                 refined[corner] = *point;
             }
-            fit = {refined, total_support / 4.0F};
+            fit = {refined, total_support / 4.0F, supported};
         }
         return fit;
     };
 
-    if (const auto close = solve(config.search_radius_px / 2); close.has_value()) {
+    // Close window first, so a static sheet is anchored by the edge it was calibrated on rather
+    // than by printed content inside it. If that leaves any side uncorroborated, the wide window
+    // retries just those sides before a stale line is accepted.
+    if (const auto close = solve(config.search_radius_px / 2, true);
+        close.has_value() && close->corroborated_sides == 4) {
         return close;
     }
-    return solve(config.search_radius_px);
+    return solve(config.search_radius_px, false);
 }
 
 }  // namespace drawremake

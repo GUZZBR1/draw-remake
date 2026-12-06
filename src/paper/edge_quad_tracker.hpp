@@ -32,6 +32,11 @@ struct EdgeQuadTrackerConfig {
 struct EdgeQuadFit {
     Quad corners{};
     float support = 0.0F;  // mean fraction of edge samples that agree, [0, 1]
+    // How many of the four sides were actually corroborated by image evidence. A fit with fewer
+    // than four keeps the previous line for the rest, which is fine for refining the other sides
+    // but is NOT a full measurement of the quad: the caller can then decide to widen the search
+    // instead of publishing a partially measured geometry.
+    int corroborated_sides = 0;
 };
 
 // Refines a calibrated sheet quad (clockwise from top-left) against the bright-to-dark

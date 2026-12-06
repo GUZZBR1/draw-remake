@@ -115,6 +115,30 @@ bool coincidesWithFrameBorder(const std::vector<cv::Point>& contour,
     if (perimeter <= 0.0) {
         return false;
     }
+
+    // A contour that runs off the frame is not a sheet: when the sheet leaves the picture, Otsu's
+    // foreground ends at the image boundary, so the contour follows the CROP instead of the
+    // physical edge and the estimated corners are fabricated (measured: a 1280x720 frame with only
+    // the sheet's right edge in view produced the contour (113,0) (113,269) (449,269) (449,0), and
+    // that quad was mapped onto the whole unit square, so every exported address and every crop
+    // was computed against a rectangle the camera never saw).
+    //
+    // Such a contour always exposes at least one vertex sitting exactly on the image boundary - the
+    // corners of the visible fragment. A sheet that is merely CLOSE to the frame has all four
+    // corners strictly inside (a sheet 6 px from the border still has its corners at x=3, y=3, not
+    // at 0). So: reject any quad whose corner lands on the frame edge.
+    const double edge_x = static_cast<double>(width - 1);
+    const double edge_y = static_cast<double>(height - 1);
+    const auto on_frame_edge = [edge_x, edge_y](const cv::Point& point) {
+        return point.x <= 0 || point.y <= 0 || static_cast<double>(point.x) >= edge_x ||
+               static_cast<double>(point.y) >= edge_y;
+    };
+    for (const cv::Point& point : contour) {
+        if (on_frame_edge(point)) {
+            return true;
+        }
+    }
+
     return border_length / perimeter >= static_cast<double>(config.frame_border_perimeter_fraction);
 }
 
