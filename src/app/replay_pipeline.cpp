@@ -144,20 +144,6 @@ ReplaySummary runReplay(FrameSource& source,
             }
         }
 
-        if (modules.page_diff != nullptr) {
-            const auto diff_update = modules.page_diff->update(
-                *frame, state, pen_observation.has_value() ? &*pen_observation : nullptr);
-            for (const auto& event : diff_update.events) {
-                ++summary.page_diff_events;
-                std::string after_path;
-                std::string before_path;
-                if (modules.page_diff_crop_exporter) {
-                    modules.page_diff_crop_exporter(event, after_path, before_path);
-                }
-                output.writePageDiffEvent(event, after_path, before_path);
-            }
-        }
-
         if (modules.frame_observer) {
             modules.frame_observer(ReplayFrameSnapshot{*frame, state,
                                                        pen_observation.has_value() ? &*pen_observation : nullptr,
