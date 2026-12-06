@@ -166,7 +166,10 @@ int main(int argc, char** argv) {
             observer = model_tracker.get();
         }
         drawremake::ReplayModules modules{.pen = observer};
-        if (visual_contact && observer != nullptr) {
+        if (visual_contact) {
+            if (model_tracker == nullptr) {
+                throw std::runtime_error("--visual-contact em drawremake_perf requer --pen-model");
+            }
             modules.contact_evidence = &contact_evidence;
             modules.contact_classifier = &contact_classifier;
             modules.ink = &ink;

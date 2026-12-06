@@ -220,7 +220,7 @@ int main(int argc, char** argv) {
                 f.sequence = frame.sequence;
                 f.timestamp_ns = frame.timestamp_ns;
                 f.pen_visible = pen.tip_visible;
-                const bool in_window = frame.sequence >= start_ && frame.sequence <= end_;
+                const bool in_window = frame.sequence >= start_ && frame.sequence < end_;
                 f.touch_score = in_window ? 0.9F : 0.1F;
                 f.evidence_confidence = pen.tip_visible ? 0.95F : 0.0F;
                 return f;
@@ -258,6 +258,9 @@ int main(int argc, char** argv) {
             modules.contact_classifier = &contact_classifier;
             modules.ink = &ink;
         } else if (visual_contact && observer != nullptr) {
+            if (!use_synthetic) {
+                throw std::runtime_error("--visual-contact só é suportado com --synthetic; em vídeo real use --model-contact");
+            }
             modules.contact_evidence = &contact_evidence;
             modules.contact_classifier = &contact_classifier;
             modules.ink = &ink;
