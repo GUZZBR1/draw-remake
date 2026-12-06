@@ -77,7 +77,7 @@ void JsonlWriter::writeStrokeCommit(const StrokeCommitEvent& commit, std::string
          << static_cast<double>(commit.bbox_normalized.x2) << ',' << static_cast<double>(commit.bbox_normalized.y2)
          << "],\"point_count\":" << commit.point_count;
     if (!crop_path.empty()) {
-        line << ",\"crop\":\"" << crop_path << '"';
+        line << ",\"crop\":\"" << escape(crop_path) << '"';
     }
     line << "}\n";
     writeRawLine(line.str());
