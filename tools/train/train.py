@@ -179,11 +179,16 @@ def load_initial_checkpoint(path, holdout_names, allow_unknown_provenance=False,
         trained_clips_list = provenance.get('trained_clips', [])
         trained_vid_list = provenance.get('trained_video_sha256')
         trained_ann_list = provenance.get('trained_annotations_sha256')
+        # Cumulative hashes are sets; identical file contents can yield fewer hashes than clip names.
         has_cumulative_hashes = (
-            isinstance(trained_vid_list, list)
+            isinstance(trained_clips_list, list)
+            and isinstance(trained_vid_list, list)
             and isinstance(trained_ann_list, list)
-            and len(trained_vid_list) == len(trained_clips_list)
-            and len(trained_ann_list) == len(trained_clips_list)
+            and all(isinstance(value, str) and value for value in trained_vid_list)
+            and all(isinstance(value, str) and value for value in trained_ann_list)
+            and len(set(trained_vid_list)) <= len(trained_names)
+            and len(set(trained_ann_list)) <= len(trained_names)
+            and (not trained_names or (bool(trained_vid_list) and bool(trained_ann_list)))
         )
         parent_status = provenance.get('parent_provenance_status', 'none')
         if parent_status == 'unknown' or not has_cumulative_hashes:
