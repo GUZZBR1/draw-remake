@@ -65,3 +65,15 @@ add_test(
     COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/unit/train_dataset_test.py
             --dataset ${CMAKE_CURRENT_SOURCE_DIR}/../tools/train/dataset.py
 )
+
+add_test(
+    NAME model_artifacts_unit
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/unit/model_artifacts_test.py
+            --module ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ci/model_artifacts.py
+)
+
+add_test(
+    NAME model_manifest_integrity
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ci/validate_models.py
+            ${CMAKE_CURRENT_SOURCE_DIR}/../models
+)

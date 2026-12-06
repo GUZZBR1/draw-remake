@@ -1,0 +1,77 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: drawremake-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: build and test
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build libopencv-dev libgtest-dev
+
+      - name: Cache ONNX Runtime
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/onnxruntime-1.32.0
+          key: onnxruntime-1.32.0-a9150bc2992cbbb6722070da9910e1ffa989a8bfc67bdd5bb8e745ca755641db-linux-x64
+
+      - name: Install ONNX Runtime
+        run: python3 tools/ci/install_onnxruntime.py --dest "$RUNNER_TEMP/onnxruntime-1.32.0"
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DDRAWREMAKE_ONNXRUNTIME_ROOT="$RUNNER_TEMP/onnxruntime-1.32.0"
+
+      - name: Build
+        run: cmake --build build --parallel 2
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -j2
+        env:
+          LD_LIBRARY_PATH: ${{ runner.temp }}/onnxruntime-1.32.0/lib
+
+      - name: Smoke-test ONNX model inference
+        run: build/src/drawremake_perf --frames 3 --pen-model models/tipnet.onnx
+        env:
+          LD_LIBRARY_PATH: ${{ runner.temp }}/onnxruntime-1.32.0/lib
+
+      - name: Validate model artifacts
+        run: python3 tools/ci/validate_models.py models
+
+  publish-models:
+    name: publish model releases
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Validate model artifacts
+        run: python3 tools/ci/validate_models.py models
+
+      - name: Publish missing model releases
+        run: python3 tools/ci/publish_model_releases.py --root models --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA"
