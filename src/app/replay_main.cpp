@@ -11,6 +11,7 @@
 #include "paper/paper_tracker.hpp"
 #include "telemetry/telemetry.hpp"
 #include "tracking/pen_tracker.hpp"
+#include "tracking/gradient_pen_tracker.hpp"
 #include "tracking/model_pen_tracker.hpp"
 #ifdef DRAWREMAKE_HAS_ONNX
 #include "tracking/onnx_tip_model.hpp"
@@ -37,6 +38,7 @@ void printUsage(const char* program) {
               << "  --pen-min-score S   score mínimo para declarar a ponta visível\n"
               << "  --model-contact     usa a saída neural contact do modelo ONNX no ContactClassifier\n"
               << "  --stroke-commits DIR  emite 1 evento stroke_commit por bloco de traços e salva o recorte retificado\n"
+              << "  --pen-gradient SEQ X Y  Linha B: segue a ponta (pixels) a partir do frame SEQ por gradientes + Lucas-Kanade\n"
               << "  --pen-tip X Y         aquisição assistida da ponta em coordenadas normalizadas\n";
 }
 
@@ -75,6 +77,10 @@ int main(int argc, char** argv) {
     float paper_corners[8]{};
     float pen_tip_x = 0.0F;
     float pen_tip_y = 0.0F;
+    bool gradient_pen = false;
+    std::uint64_t gradient_seed_sequence = 0;
+    float gradient_seed_x = 0.0F;
+    float gradient_seed_y = 0.0F;
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -125,6 +131,11 @@ int main(int argc, char** argv) {
                 pen_tip_y = std::stof(argv[++i]);
                 track_pen = true;
                 assisted_pen_tip = true;
+            } else if (arg == "--pen-gradient" && i + 3 < argc) {
+                gradient_seed_sequence = static_cast<std::uint64_t>(parseInt(argv[++i], "--pen-gradient"));
+                gradient_seed_x = std::stof(argv[++i]);
+                gradient_seed_y = std::stof(argv[++i]);
+                gradient_pen = true;
             } else if (arg == "--no-auto-pen") {
                 automatic_pen = false;
             } else if (arg == "--realtime") {
@@ -248,7 +259,14 @@ int main(int argc, char** argv) {
         ModelContactEvidenceExtractor model_contact_evidence;
         drawremake::ContactClassifier contact_classifier;
         drawremake::InkEngine ink;
-        drawremake::PenObserver* observer = pen_tracker.get();
+        std::unique_ptr<drawremake::GradientPenTracker> gradient_tracker;
+        if (gradient_pen) {
+            gradient_tracker = std::make_unique<drawremake::GradientPenTracker>(drawremake::GradientPenTrackerConfig{
+                .seed_sequence = gradient_seed_sequence, .seed_tip_image = {gradient_seed_x, gradient_seed_y}});
+        }
+        drawremake::PenObserver* observer = gradient_tracker != nullptr
+                                                       ? static_cast<drawremake::PenObserver*>(gradient_tracker.get())
+                                                       : pen_tracker.get();
         if (model_tracker != nullptr) {
             observer = model_tracker.get();
         }

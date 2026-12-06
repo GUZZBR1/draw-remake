@@ -12,6 +12,7 @@ target_sources(drawremake_core
         paper/paper_tracker.cpp
         render/diagnostic_image_renderer.cpp
         telemetry/telemetry.cpp
+        tracking/gradient_pen_tracker.cpp
         tracking/model_pen_tracker.cpp
         tracking/pen_detector.cpp
         tracking/pen_tracker.cpp

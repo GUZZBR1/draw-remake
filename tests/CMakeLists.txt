@@ -4,6 +4,7 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_executable(drawremake_unit_tests
     unit/test_contact_classifier.cpp
     unit/test_frame_sources.cpp
+    unit/test_gradient_pen_tracker.cpp
     unit/test_homography.cpp
     unit/test_ink_engine.cpp
     unit/test_jsonl.cpp
