@@ -206,6 +206,8 @@ def main():
     parser.add_argument('--output', default='models/tipnet.onnx')
     parser.add_argument('--iterations', type=int, default=6000)
     parser.add_argument('--seed', type=int, default=7)
+    parser.add_argument('--initial-checkpoint', help='TipNet state dict to fine-tune from')
+    parser.add_argument('--learning-rate', type=float, default=3e-3)
     args = parser.parse_args()
 
     basenames = [os.path.basename(video) for video, _ in args.clip]
@@ -228,9 +230,16 @@ def main():
     num_workers = min(4, os.cpu_count() or 2)
     loader = torch.utils.data.DataLoader(Stream(sampler, args.seed), batch_size=48, num_workers=num_workers,
                                          pin_memory=(device.type == 'cuda'), persistent_workers=(num_workers > 0))
-    model = TipNet().to(device)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=3e-3, weight_decay=1e-2)
-    schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer, 3e-3, total_steps=args.iterations)
+    model = TipNet()
+    initial_checkpoint_sha256 = None
+    if args.initial_checkpoint:
+        state = torch.load(args.initial_checkpoint, map_location='cpu', weights_only=True)
+        model.load_state_dict(state)
+        initial_checkpoint_sha256 = digest(args.initial_checkpoint)
+        print(f'initialized from checkpoint sha256={initial_checkpoint_sha256}', flush=True)
+    model = model.to(device)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate, weight_decay=1e-2)
+    schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer, args.learning_rate, total_steps=args.iterations)
     best, best_state, step, iterator = None, None, 0, iter(loader)
     while step < args.iterations:
         if step == args.iterations // 2:  # second half: also train on the model's own false peaks
@@ -289,7 +298,8 @@ def main():
                                     'heat': {2: 'out_h', 3: 'out_w'},
                                     'offset': {2: 'out_h', 3: 'out_w'},
                                     'contact': {2: 'out_h', 3: 'out_w'}})
-    manifest = {'model_sha256': digest(args.output), 'seed': args.seed, 'iterations': args.iterations,
+    manifest = {'model_sha256': digest(args.output), 'initial_checkpoint_sha256': initial_checkpoint_sha256,
+                'learning_rate': args.learning_rate, 'seed': args.seed, 'iterations': args.iterations,
                 'selected_step': best[2], 'detection_score': DETECTION_SCORE,
                 'annotations_sha256': {c.name: digest(a) for c, (_, a) in zip(clips, args.clip)},
                 'parameters': sum(p.numel() for p in model.parameters()), 'metrics': metrics,

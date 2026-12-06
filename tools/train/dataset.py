@@ -240,6 +240,11 @@ class Sampler:
             if positives or negatives:
                 self.domains.append(Domain(positives, negatives, clip.region))
         self.labelled = [d for d in self.domains if d.positives]
+        self.positive_groups = {}
+        for contact in ('touch', 'hover', None):
+            groups = [[p for p in domain.positives if p[2] == contact] for domain in self.labelled]
+            self.positive_groups[contact] = [group for group in groups if group]
+        self.positive_groups = {contact: groups for contact, groups in self.positive_groups.items() if groups}
         self.hard = []  # (image, true tip or None, wrong peak, contact): mined by the model's own mistakes
         if not self.labelled or not any(d.negatives for d in self.domains):
             raise ValueError('faltam amostras de treino')
@@ -249,10 +254,11 @@ class Sampler:
         return background(usable[rng.integers(len(usable))], rng)
 
     def _positive(self, rng):
-        """Touch and hover equally often, so the contact head cannot win by guessing the majority."""
-        positives = self.labelled[rng.integers(len(self.labelled))].positives
-        groups = [g for g in ([p for p in positives if p[2] == c] for c in ('touch', 'hover', None)) if g]
-        group = groups[rng.integers(len(groups))]
+        """Balance contact labels globally, then sample a clip that has the selected label."""
+        contacts = tuple(self.positive_groups)
+        contact = contacts[rng.integers(len(contacts))]
+        clips = self.positive_groups[contact]
+        group = clips[rng.integers(len(clips))]
         return group[rng.integers(len(group))]
 
     def sample(self, rng):
