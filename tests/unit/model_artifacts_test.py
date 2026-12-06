@@ -26,6 +26,7 @@ def write_model(root, name='tipnet.onnx', payload=b'fake-onnx', manifest_updates
         'seed': 7,
         'iterations': 100,
         'metrics': {'val': {'visible': 3, 'median_px': 2.5, 'p90_px': 4.0, 'within_15px': 3}},
+        'smoke_input_shapes': {'image': [1, 3, 64, 64]},
     }
     if manifest_updates:
         manifest.update(manifest_updates)
@@ -101,6 +102,21 @@ def main():
         root.mkdir()
         write_model(root, manifest_updates={'metrics': {}})
         expect_error(module, root, 'metrics must be a non-empty object')
+
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary) / 'models'
+        root.mkdir()
+        write_model(root, manifest_updates={'smoke_input_shapes': {'image': [1, 0, 64]}})
+        expect_error(module, root, 'smoke_input_shapes')
+
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary) / 'models'
+        root.mkdir()
+        onnx, _ = write_model(root)
+        onnx.with_suffix('.json').write_text('{}', encoding='utf-8')
+        message = expect_error(module, root, 'model_sha256 does not match')
+        assert 'parameters must be a positive integer' in message
+        assert 'metrics must be a non-empty object' in message
 
     return 0
 

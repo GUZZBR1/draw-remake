@@ -24,7 +24,11 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build libopencv-dev libgtest-dev
+          sudo apt-get install -y --no-install-recommends \
+            cmake=3.28.3-1build7 \
+            ninja-build=1.11.1-2 \
+            libopencv-dev=4.6.0+dfsg-13.1ubuntu1 \
+            libgtest-dev=1.14.0-1
 
       - name: Cache ONNX Runtime
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -49,8 +53,12 @@ jobs:
         env:
           LD_LIBRARY_PATH: ${{ runner.temp }}/onnxruntime-1.32.0/lib
 
-      - name: Smoke-test ONNX model inference
-        run: build/src/drawremake_perf --frames 3 --pen-model models/tipnet.onnx
+      - name: Smoke-test every ONNX model
+        run: |
+          python3 tools/ci/smoke_onnx_models.py \
+            --exe build/src/drawremake_onnx_smoke \
+            --root models
+          build/src/drawremake_perf --frames 3 --pen-model models/tipnet.onnx
         env:
           LD_LIBRARY_PATH: ${{ runner.temp }}/onnxruntime-1.32.0/lib
 

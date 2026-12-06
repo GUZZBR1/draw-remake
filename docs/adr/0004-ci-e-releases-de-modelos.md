@@ -19,7 +19,9 @@ Manter uma única workflow de CI em `.github/workflows/ci.yml`:
    `models/**/*.onnx` e publica os artefatos que ainda não têm release;
 3. cada `.onnx` precisa ter um `.json` vizinho com `model_sha256` correto, `parameters` positivo e
    `metrics` não vazio. O validador também impõe os limites arquiteturais de 100 mil parâmetros e
-   400 KiB por modelo;
+   400 KiB por modelo. Todo artefato é aberto e executado uma vez no ONNX Runtime; dimensões
+   dinâmicas recebem um fallback pequeno e determinístico, e modelos fora desse padrão podem declarar
+   `smoke_input_shapes` no manifesto sem exigir mudança na workflow;
 4. a tag é `model-<nome>-<fingerprint16>`, onde o fingerprint cobre o hash do ONNX e o hash do
    manifesto. Assim a identidade da release representa exatamente o conjunto publicado;
 5. cada release anexa apenas o `.onnx`, o `.json` e `SHA256SUMS.txt`. Não há binário Linux porque o

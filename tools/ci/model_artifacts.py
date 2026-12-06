@@ -130,7 +130,7 @@ def load_artifact(root, onnx_path):
             errors.append(f'{manifest_path}: manifest must be a JSON object')
             manifest = {}
 
-    if manifest:
+    if isinstance(manifest, dict):
         if manifest.get('model_sha256') != sha256:
             errors.append(f'{manifest_path}: model_sha256 does not match {onnx_path.name}')
         parameters = manifest.get('parameters')
@@ -141,6 +141,14 @@ def load_artifact(root, onnx_path):
         metrics = manifest.get('metrics')
         if not isinstance(metrics, dict) or not metrics:
             errors.append(f'{manifest_path}: metrics must be a non-empty object')
+        smoke_shapes = manifest.get('smoke_input_shapes')
+        if smoke_shapes is not None:
+            valid = isinstance(smoke_shapes, dict) and all(
+                isinstance(name, str) and name and isinstance(shape, list) and shape
+                and all(_positive_int(dimension) for dimension in shape)
+                for name, shape in smoke_shapes.items())
+            if not valid:
+                errors.append(f'{manifest_path}: smoke_input_shapes must map input names to positive integer shapes')
 
     if errors:
         raise ModelArtifactError('\n'.join(errors))

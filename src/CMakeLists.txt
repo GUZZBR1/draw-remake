@@ -27,6 +27,11 @@ if(DRAWREMAKE_ONNXRUNTIME_ROOT)
     target_include_directories(drawremake_core SYSTEM PRIVATE ${DRAWREMAKE_ONNXRUNTIME_ROOT}/include)
     target_link_libraries(drawremake_core PRIVATE ${ONNXRUNTIME_LIBRARY})
     target_compile_definitions(drawremake_core PUBLIC DRAWREMAKE_HAS_ONNX)
+
+    add_executable(drawremake_onnx_smoke app/onnx_smoke_main.cpp)
+    target_compile_features(drawremake_onnx_smoke PRIVATE cxx_std_20)
+    target_include_directories(drawremake_onnx_smoke SYSTEM PRIVATE ${DRAWREMAKE_ONNXRUNTIME_ROOT}/include)
+    target_link_libraries(drawremake_onnx_smoke PRIVATE ${ONNXRUNTIME_LIBRARY})
 endif()
 
 add_executable(drawremake_replay app/replay_main.cpp)

@@ -77,3 +77,12 @@ add_test(
     COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ci/validate_models.py
             ${CMAKE_CURRENT_SOURCE_DIR}/../models
 )
+
+if(DRAWREMAKE_ONNXRUNTIME_ROOT)
+    add_test(
+        NAME onnx_models_smoke
+        COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ci/smoke_onnx_models.py
+                --exe $<TARGET_FILE:drawremake_onnx_smoke>
+                --root ${CMAKE_CURRENT_SOURCE_DIR}/../models
+    )
+endif()
