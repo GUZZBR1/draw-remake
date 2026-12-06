@@ -82,8 +82,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--video', required=True)
     parser.add_argument('--annotations', required=True)
-    parser.add_argument('--extra-video', default=None)
-    parser.add_argument('--extra-annotations', default=None)
+    parser.add_argument('--extra', nargs=2, action='append', default=[], metavar=('VIDEO', 'ANNOTATIONS'))
     parser.add_argument('--output', default='models/tipnet.onnx')
     parser.add_argument('--iterations', type=int, default=6000)
     parser.add_argument('--seed', type=int, default=7)
@@ -97,10 +96,10 @@ def main():
         wanted.update(range(a, b + 1))
     frames = data.load_frames(args.video, wanted)
     sampler = data.Sampler(frames, annotations)
-    if args.extra_video and args.extra_annotations:
-        extra_ann = data.load_annotations(args.extra_annotations, video_path=args.extra_video)
+    for extra_video, extra_annotations in args.extra:
+        extra_ann = data.load_annotations(extra_annotations, video_path=extra_video)
         extra_wanted = {r['sequence'] for r in extra_ann}
-        extra_frames = data.load_frames(args.extra_video, extra_wanted)
+        extra_frames = data.load_frames(extra_video, extra_wanted)
         for r in extra_ann:
             if r.get('visibility') == 'visible' and r['sequence'] in extra_frames:
                 sampler.positives.append(
