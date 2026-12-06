@@ -74,12 +74,31 @@ def test_provenance_guard(train):
         clean_pt = Path(tmp) / 'clean.pt'
         legacy_pt = Path(tmp) / 'legacy.pt'
         state = {'w': [0.0]}
-        torch.save({'state_dict': state, 'provenance': {'trained_clips': ['clip_a.mp4'], 'holdout_clips': ['clip_b.mp4']}},
-                   clean_pt)
+        torch.save({
+            'state_dict': state,
+            'provenance': {
+                'trained_clips': ['clip_a.mp4'],
+                'trained_video_sha256': ['vid_a'],
+                'trained_annotations_sha256': ['ann_a'],
+                'holdout_clips': ['clip_b.mp4'],
+            },
+        }, clean_pt)
         torch.save(state, legacy_pt)
 
         loaded, status, prov = train.load_initial_checkpoint(str(clean_pt), ['clip_b.mp4'])
         assert status == 'verified' and 'w' in loaded and prov['trained_clips'] == ['clip_a.mp4']
+
+        # Incomplete lineage (missing cumulative hashes) must be treated as unknown
+        incomplete_pt = Path(tmp) / 'incomplete.pt'
+        torch.save({'state_dict': state, 'provenance': {'trained_clips': ['clip_a.mp4'], 'parent_provenance_status': 'verified'}},
+                   incomplete_pt)
+        try:
+            train.load_initial_checkpoint(str(incomplete_pt), ['clip_b.mp4'], allow_unknown_provenance=False)
+            raise AssertionError('expected ValueError for incomplete lineage')
+        except ValueError as exc:
+            assert 'incompleta' in str(exc)
+        _, status, _ = train.load_initial_checkpoint(str(incomplete_pt), ['clip_b.mp4'], allow_unknown_provenance=True)
+        assert status == 'unknown'
 
         try:
             train.load_initial_checkpoint(str(clean_pt), ['clip_a.mp4'])

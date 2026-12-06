@@ -176,11 +176,12 @@ def load_initial_checkpoint(path, holdout_names, allow_unknown_provenance=False,
                 f'checkpoint {path} contaminado: sobreposição com holdout '
                 f'(clips={overlap_names}, video_sha256={overlap_vid}, annotations_sha256={overlap_ann})'
             )
+        has_cumulative_hashes = ('trained_video_sha256' in provenance and 'trained_annotations_sha256' in provenance)
         parent_status = provenance.get('parent_provenance_status', 'none')
-        if parent_status == 'unknown':
+        if parent_status == 'unknown' or not has_cumulative_hashes:
             if not allow_unknown_provenance:
                 raise ValueError(
-                    f'checkpoint {path} herda proveniência desconhecida; '
+                    f'checkpoint {path} tem linhagem desconhecida ou incompleta; '
                     'use --allow-unknown-provenance apenas se tiver certeza de que não contém clips de holdout'
                 )
             return payload['state_dict'], 'unknown', provenance
@@ -249,8 +250,11 @@ def pooled_validation(model, clips):
 
 
 def digest(path):
+    hasher = hashlib.sha256()
     with open(path, 'rb') as handle:
-        return hashlib.sha256(handle.read()).hexdigest()
+        for chunk in iter(lambda: handle.read(1 << 20), b''):
+            hasher.update(chunk)
+    return hasher.hexdigest()
 
 
 def main():
@@ -389,6 +393,8 @@ def main():
     manifest = {'model_sha256': digest(args.output), 'initial_checkpoint_sha256': initial_checkpoint_sha256,
                 'initial_checkpoint_provenance_status': initial_provenance_status,
                 'trained_clips': trained_clips, 'holdout_clips': holdout_clips,
+                'trained_video_sha256': trained_video_sha256,
+                'trained_annotations_sha256': trained_annotations_sha256,
                 'learning_rate': args.learning_rate, 'seed': args.seed, 'iterations': args.iterations,
                 'selected_step': best[3], 'detection_score': args.min_score,
                 'annotations_sha256': annotations_sha256,
