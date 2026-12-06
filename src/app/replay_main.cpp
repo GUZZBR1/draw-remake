@@ -1,3 +1,4 @@
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -19,6 +20,7 @@
 #include "contact/shadow_contact_evidence.hpp"
 #include "ink/ink_engine.hpp"
 #include "render/diagnostic_image_renderer.hpp"
+#include "ink/stroke_commit_trigger.hpp"
 
 namespace {
 
@@ -36,6 +38,7 @@ void printUsage(const char* program) {
               << "  --pen-model PATH    rastreia a ponta com o modelo ONNX\n"
               << "  --pen-min-score S   score mínimo para declarar a ponta visível\n"
               << "  --model-contact     usa a saída neural contact do modelo ONNX no ContactClassifier\n"
+              << "  --stroke-commits DIR  emite 1 evento stroke_commit por bloco de traços e salva o recorte retificado\n"
               << "  --pen-tip X Y         aquisição assistida da ponta em coordenadas normalizadas\n";
 }
 
@@ -54,6 +57,7 @@ int main(int argc, char** argv) {
     std::string input_path;
     std::string output_path;
     std::string render_debug_path;
+    std::string stroke_commits_dir;
     int max_frames = 0;
     int synthetic_frames = 120;
     bool realtime = false;
@@ -85,6 +89,8 @@ int main(int argc, char** argv) {
                 output_path = argv[++i];
             } else if (arg == "--render-debug" && i + 1 < argc) {
                 render_debug_path = argv[++i];
+            } else if (arg == "--stroke-commits" && i + 1 < argc) {
+                stroke_commits_dir = argv[++i];
             } else if (arg == "--frames" && i + 1 < argc) {
                 max_frames = parseInt(argv[++i], "--frames");
             } else if (arg == "--synthetic-frames" && i + 1 < argc) {
@@ -243,6 +249,17 @@ int main(int argc, char** argv) {
             modules.contact_evidence = &contact_evidence;
             modules.contact_classifier = &contact_classifier;
             modules.ink = &ink;
+        }
+        drawremake::StrokeCommitTrigger commit_trigger;
+        if (!stroke_commits_dir.empty() && modules.ink != nullptr) {
+            std::filesystem::create_directories(stroke_commits_dir);
+            modules.commit_trigger = &commit_trigger;
+            modules.commit_crop = [&stroke_commits_dir](const drawremake::StrokeCommitEvent& commit,
+                                                        const drawremake::ReplayFrameSnapshot& snapshot) {
+                return drawremake::saveRectifiedCrop(stroke_commits_dir, commit, snapshot);
+            };
+        } else if (!stroke_commits_dir.empty()) {
+            throw std::runtime_error("--stroke-commits requer --model-contact ou --visual-contact");
         }
         std::unique_ptr<drawremake::DiagnosticImageRenderer> diagnostic_renderer;
         if (!render_debug_path.empty()) {
