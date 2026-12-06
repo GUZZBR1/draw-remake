@@ -381,6 +381,37 @@ FramePacket makeSyntheticSheetWithPrint(std::uint64_t sequence, const Quad& corn
                                    width, height, PixelFormat::Gray8, std::move(pixels));
 }
 
+// Same sheet shape as makeSyntheticSheet, but with explicit paper/desk levels so the tests can
+// describe exposure instead of assuming a bright sheet.
+FramePacket makeSyntheticSheetAtLevel(std::uint64_t sequence, const Quad& corners_px,
+                                      std::uint8_t paper, std::uint8_t desk) {
+    constexpr int width = 640;
+    constexpr int height = 480;
+    std::vector<std::byte> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height),
+                                  std::byte{desk});
+    const auto inside = [&corners_px](float x, float y) {
+        int positive = 0;
+        int negative = 0;
+        for (std::size_t i = 0; i < corners_px.size(); ++i) {
+            const Point2f& a = corners_px[i];
+            const Point2f& b = corners_px[(i + 1) % corners_px.size()];
+            const float side = (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+            positive += side > 0.0F ? 1 : 0;
+            negative += side < 0.0F ? 1 : 0;
+        }
+        return positive == 0 || negative == 0;
+    };
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            if (inside(static_cast<float>(x), static_cast<float>(y))) {
+                pixels[static_cast<std::size_t>(y * width + x)] = std::byte{paper};
+            }
+        }
+    }
+    return FramePacket::fromVector(sequence, static_cast<drawremake::TimestampNs>(sequence) * 33'333'333,
+                                   width, height, PixelFormat::Gray8, std::move(pixels));
+}
+
 Quad rotateAbout(const Quad& quad, float degrees, float cx, float cy) {
     const float radians = degrees * 3.14159265358979323846F / 180.0F;
     const float cosine = std::cos(radians);
@@ -1099,6 +1130,100 @@ TEST(PaperTrackerTest, QuadReturnsToTheRealBorderAfterAnOcclusionLifts) {
         EXPECT_NEAR(state.corners_image[1].x, base[1].x, 6.0F) << "recovery " << index << " right";
         EXPECT_NEAR(state.corners_image[2].y, base[2].y, 6.0F) << "recovery " << index << " bottom";
         EXPECT_NEAR(state.corners_image[0].y, base[0].y, 6.0F) << "recovery " << index << " top";
+    }
+}
+
+TEST(PaperTrackerTest, AMarginOnOneSideDoesNotExcuseACutOnTheOther) {
+    // Segmentation closes small margins, so a contour can touch several borders for different
+    // reasons: one because the sheet really ends just inside it, another because the sheet runs off
+    // the picture. Confirming "a margin" on the first touched side used to accept the whole contour,
+    // so a sheet that was 6 px from the left border but extended past the right one was published as
+    // a complete page - and PageDiffEngine rectified the fragment as if it were the whole sheet.
+    constexpr int width = 1920;
+    constexpr int height = 1080;
+    struct Case {
+        const char* name;
+        int left;
+        int right;
+        int top;
+        int bottom;
+        bool expect_lock;
+    };
+    const Case cases[] = {
+        // The finding's example: narrow visible margin left, real cut right.
+        {"margin 6 left, cut right", 6, 2120, 120, 960, false},
+        // ...and the mirror, which the same loop also let through.
+        {"cut left, margin 8 right", -400, 1914, 120, 960, false},
+        // Controls: a narrow margin on one side with every other side comfortably inside.
+        {"whole, margin 6 left", 6, 1560, 120, 960, true},
+        {"whole, margin 6 right", 360, 1914, 120, 960, true},
+        // Control: a real cut with a comfortable margin on the other side.
+        {"cut right, 40 px left", 40, 2120, 120, 960, false},
+    };
+    for (const auto& test : cases) {
+        PaperTracker tracker;
+        PaperState state;
+        for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+            state = tracker.update(makeDeskWithSheet(sequence, test.left, test.top, test.right,
+                                                     test.bottom, width, height));
+        }
+        // The contract is the address, not the label: a sheet that was never accepted stays in
+        // Detecting (it is not "lost", nothing was ever locked), and what must never happen is a
+        // homography for the fragment.
+        const bool locked = state.image_to_normalized.has_value();
+        EXPECT_EQ(locked, test.expect_lock) << test.name;
+        if (!test.expect_lock) {
+            EXPECT_NE(state.status, PaperStatus::Locked) << test.name;
+        } else {
+            EXPECT_EQ(state.status, PaperStatus::Locked) << test.name;
+        }
+    }
+}
+
+TEST(PaperTrackerTest, CalibratedModeRefindsASideUnderLowExposure) {
+    // The wide retry used to require the inside of a candidate line to be absolutely bright
+    // (inside > 90). Under low exposure the paper can be 85 against a 25 desk - a step of 60, far
+    // past the contrast minimum - and the real border failed validation while a printed rule did
+    // not. The calibrated tracker then kept the previous line for that side forever: the top stayed
+    // at y=101 against a true 70 and confidence pinned at 0.75, with nothing moving and no way to
+    // recover by re-running.
+    //
+    // The separation must now be relative: paper is brighter than the desk, a printed line is not.
+    const Quad base{{{160.0F, 100.0F}, {480.0F, 100.0F}, {480.0F, 380.0F}, {160.0F, 380.0F}}};
+    struct Exposure {
+        const char* name;
+        std::uint8_t paper;
+        std::uint8_t desk;
+    };
+    const Exposure exposures[] = {
+        {"normal", 245, 55},
+        {"low exposure", 85, 25},
+    };
+    for (const auto& exposure : exposures) {
+        PaperTrackerConfig config;
+        config.calibrated_corners_normalized = Quad{{{160.0F / 639.0F, 100.0F / 479.0F},
+                                                     {480.0F / 639.0F, 100.0F / 479.0F},
+                                                     {480.0F / 639.0F, 380.0F / 479.0F},
+                                                     {160.0F / 639.0F, 380.0F / 479.0F}}};
+        PaperTracker tracker(config);
+        std::uint64_t sequence = 0;
+        for (int index = 0; index < 6; ++index) {
+            (void)tracker.update(makeSyntheticSheetAtLevel(sequence++, base, exposure.paper,
+                                                           exposure.desk));
+        }
+        Quad moved = base;
+        moved[0].y -= 30.0F;
+        moved[1].y -= 30.0F;
+        for (int index = 0; index < 6; ++index) {
+            const auto state =
+                tracker.update(makeSyntheticSheetAtLevel(sequence++, moved, exposure.paper,
+                                                         exposure.desk));
+            ASSERT_TRUE(state.image_to_normalized.has_value()) << exposure.name << " frame " << index;
+            EXPECT_NEAR(state.corners_image[0].y, moved[0].y, 6.0F)
+                << exposure.name << " frame " << index << ": the top edge stayed at the old line";
+            EXPECT_NEAR(state.corners_image[1].y, moved[1].y, 6.0F)
+                << exposure.name << " frame " << index;
+        }
     }
 }
 

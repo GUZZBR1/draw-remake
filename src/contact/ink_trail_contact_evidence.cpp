@@ -167,6 +167,7 @@ ContactFeatures InkTrailContactEvidenceExtractor::extract(const FramePacket& fra
     const cv::Mat gray = grayView(frame);
     int dark_samples = 0;
     int valid_samples = 0;
+    int samples_with_reference = 0;
     float darkness_sum = 0.0F;
     float maximum_novelty = 0.0F;
     for (int index = 0; index < std::max(1, config_.sample_count); ++index) {
@@ -180,12 +181,20 @@ ContactFeatures InkTrailContactEvidenceExtractor::extract(const FramePacket& fra
         }
         ++valid_samples;
         const float minimum = minimumIntensityNear(gray, sample, std::max(0, config_.sample_radius_px));
-        float reference_minimum = 255.0F;
-        if (const auto* reference = oldestReference(gray.cols, gray.rows); reference != nullptr) {
-            const cv::Mat reference_view(reference->height, reference->width, CV_8UC1,
-                                         const_cast<unsigned char*>(reference->pixels.data()));
-            reference_minimum = minimumIntensityNear(reference_view, sample, std::max(0, config_.sample_radius_px));
+        const auto* reference = oldestReference(gray.cols, gray.rows);
+        if (reference == nullptr) {
+            // "No reference" means there is no evidence of new ink yet - not that the paper used to
+            // be white. Seeding the baseline with 255 made every probe read a drop of 255 - paper,
+            // so on dim paper (~130) plain, untouched paper scored 0.84-0.93 as new ink on the
+            // frames right after the ring was cleared. Skipping samples with no baseline keeps
+            // "nothing to compare against" out of the score entirely.
+            continue;
         }
+        const cv::Mat reference_view(reference->height, reference->width, CV_8UC1,
+                                     const_cast<unsigned char*>(reference->pixels.data()));
+        const float reference_minimum =
+            minimumIntensityNear(reference_view, sample, std::max(0, config_.sample_radius_px));
+        ++samples_with_reference;
         const float intensity_drop = reference_minimum - minimum;
         const float novelty = std::clamp((intensity_drop - 60.0F) / 120.0F, 0.0F, 1.0F);
         if (minimum <= config_.dark_threshold && novelty > 0.0F) {
@@ -202,17 +211,30 @@ ContactFeatures InkTrailContactEvidenceExtractor::extract(const FramePacket& fra
         features.evidence_confidence = 0.0F;
         return features;
     }
+    if (samples_with_reference == 0) {
+        // Not one probe had a baseline to compare against (typically the first frames after the
+        // ring is cleared). No comparison happened, so nothing was observed - report no evidence
+        // rather than a confident "new ink" made of a placeholder value. The frame still becomes a
+        // reference below, which is how the ring refills.
+        features.touch_score = 0.0F;
+        features.new_ink_score = 0.0F;
+        features.new_ink_confidence = 0.0F;
+        features.evidence_confidence = 0.0F;
+        novelty_memory_ = 0.0F;
+        pushReference(gray.ptr<unsigned char>(0), gray.step, gray.cols, gray.rows);
+        return features;
+    }
 
     pushReference(gray.ptr<unsigned char>(0), gray.step, gray.cols, gray.rows);
 
-    const float dark_ratio = static_cast<float>(dark_samples) / static_cast<float>(valid_samples);
-    const float mean_darkness = darkness_sum / static_cast<float>(valid_samples);
+    const float dark_ratio = static_cast<float>(dark_samples) / static_cast<float>(samples_with_reference);
+    const float mean_darkness = darkness_sum / static_cast<float>(samples_with_reference);
     const float instantaneous_novelty = std::clamp(0.65F * dark_ratio + 0.35F * maximum_novelty, 0.0F, 1.0F);
     novelty_memory_ = std::max(instantaneous_novelty, novelty_memory_ * 0.94F);
     (void)mean_darkness;
     features.touch_score = 0.0F;
     features.new_ink_score = novelty_memory_;
-    features.new_ink_confidence = std::clamp(0.25F + 0.55F * static_cast<float>(valid_samples) /
+    features.new_ink_confidence = std::clamp(0.25F + 0.55F * static_cast<float>(samples_with_reference) /
                                                         static_cast<float>(std::max(1, config_.sample_count)),
                                               0.0F, 0.8F);
     features.evidence_confidence = features.new_ink_confidence;

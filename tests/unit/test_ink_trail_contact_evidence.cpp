@@ -214,4 +214,109 @@ TEST(InkTrailContactEvidenceTest, FrameWithoutAPenCannotReportInkFromHistory) {
     EXPECT_FLOAT_EQ(during_gap.evidence_confidence, 0.0F);
 }
 
+namespace {
+
+// A flat frame at one level: nothing changes between frames, so any novelty is invented.
+drawremake::FramePacket flatFrame(std::uint64_t sequence, int width, int height, std::uint8_t level) {
+    return drawremake::FramePacket::fromVector(
+        sequence, static_cast<drawremake::TimestampNs>(sequence) * 16'666'666, width, height,
+        drawremake::PixelFormat::Gray8,
+        std::vector<std::byte>(static_cast<std::size_t>(width) * static_cast<std::size_t>(height),
+                               std::byte{level}));
+}
+
+drawremake::PenObservation movingPen(float x, float y) {
+    drawremake::PenObservation pen;
+    pen.tip_visible = true;
+    pen.tip_image = drawremake::Point2f{x, y};
+    pen.tip_image_raw = pen.tip_image;
+    return pen;
+}
+
+}  // namespace
+
+TEST(InkTrailContactEvidenceTest, DimPaperAfterAGapDoesNotReadAsNewInk) {
+    // Losing the tip invalidates the reference ring without reallocating its buffers. That part is
+    // correct and checked elsewhere. What was NOT correct: a probe with no baseline was scored
+    // against a hard-coded 255, so "nothing to compare against" arrived as a drop of 255 minus the
+    // paper level. On dim paper (~130, ordinary indoor light) plain untouched paper then scored
+    // 0.84-0.93 as NEW INK on every frame until the ring refilled.
+    //
+    // The frame is perfectly uniform and never changes, so the only honest answer is zero.
+    constexpr int width = 640;
+    constexpr int height = 480;
+    struct Level {
+        const char* name;
+        std::uint8_t paper;
+    };
+    const Level levels[] = {
+        {"bright", 230}, {"normal", 200}, {"dim", 130}, {"darker", 100},
+    };
+    for (const auto& level : levels) {
+        InkTrailContactEvidenceExtractor extractor;
+        std::uint64_t sequence = 0;
+        float x = 100.0F;
+        for (int index = 0; index < 20; ++index) {
+            (void)extractor.extract(flatFrame(sequence++, width, height, level.paper),
+                                    movingPen(x, 200.0F));
+            x += 6.0F;
+        }
+        // Tip lost: the ring is cleared but its buffers stay.
+        drawremake::PenObservation hidden;
+        hidden.tip_visible = false;
+        for (int index = 0; index < 3; ++index) {
+            (void)extractor.extract(flatFrame(sequence++, width, height, level.paper), hidden);
+        }
+        for (int index = 0; index < 8; ++index) {
+            const auto evidence = extractor.extract(flatFrame(sequence++, width, height, level.paper),
+                                                    movingPen(x, 200.0F));
+            x += 6.0F;
+            EXPECT_LE(evidence.new_ink_score, 0.05F)
+                << level.name << " paper, frame " << index
+                << ": uniform paper cannot contain new ink, whatever the ring holds";
+        }
+    }
+}
+
+TEST(InkTrailContactEvidenceTest, DimPaperStillReportsGenuineInk) {
+    // The fix above must not blind the detector on dim paper: when ink really is deposited on top
+    // of a reference recorded in dim light, it has to be reported.
+    constexpr int width = 640;
+    constexpr int height = 480;
+    InkTrailContactEvidenceExtractor extractor;
+    std::uint64_t sequence = 0;
+    float x = 200.0F;
+    constexpr std::uint8_t paper = 130;
+    constexpr std::uint8_t ink = 25;
+    const auto make = [&](bool deposited) {
+        std::vector<std::byte> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height),
+                                      std::byte{paper});
+        if (deposited) {
+            for (int row = 296; row <= 304; ++row) {
+                for (int column = static_cast<int>(x) - 200;
+                     column <= static_cast<int>(x) && column < width; ++column) {
+                    if (column >= 0) {
+                        pixels[static_cast<std::size_t>(row) * width + static_cast<std::size_t>(column)] =
+                            std::byte{ink};
+                    }
+                }
+            }
+        }
+        return drawremake::FramePacket::fromVector(
+            sequence++, static_cast<drawremake::TimestampNs>(sequence) * 16'666'666, width, height,
+            drawremake::PixelFormat::Gray8, std::move(pixels));
+    };
+    for (int index = 0; index < 16; ++index) {
+        (void)extractor.extract(make(false), movingPen(x, 300.0F));
+        x += 6.0F;
+    }
+    float best = 0.0F;
+    for (int index = 0; index < 10; ++index) {
+        const auto evidence = extractor.extract(make(true), movingPen(x, 300.0F));
+        x += 6.0F;
+        best = std::max(best, evidence.new_ink_score);
+    }
+    EXPECT_GT(best, 0.5F) << "genuine ink on dim paper must still be reported";
+}
+
 }  // namespace

@@ -235,9 +235,23 @@ bool separatesSheetFromBackground(const FramePacket& frame, const Point2f& a, co
     }
     const float mean_inside = inside_sum / static_cast<float>(samples);
     const float mean_outside = outside_sum / static_cast<float>(samples);
-    // Paper is brighter than a desk by a wide margin even in poor light; a printed line has paper on
-    // both sides, so the two probes come back nearly equal.
-    return mean_inside - mean_outside > 30.0F && mean_inside > 90.0F;
+    const float contrast = mean_inside - mean_outside;
+    // Paper is brighter than a desk by a wide margin even in poor light, and the step is what
+    // separates a sheet border from printed content inside the sheet.
+    if (contrast <= 30.0F) {
+        return false;
+    }
+    // The contrast alone is not enough: a dark printed rule also has a 200+ step where it meets the
+    // paper, just in the other direction. Paper is brighter than the desk, so the INSIDE of a real
+    // border is brighter than the outside - that is what rules out a printed line, and it needs no
+    // absolute floor. A fixed "inside > 90" used to do this job and quietly dropped a real border
+    // under low exposure: with paper at 85 and desk at 25 the step is 60, well past the contrast
+    // minimum, yet the border failed validation and the calibrated tracker kept the previous line
+    // forever (top stuck at y=101 against a true 70, confidence pinned at 0.75).
+    constexpr float kMinimumInsideOutsideRatio = 1.25F;
+    constexpr float kMinimumInsideOverOutside = 12.0F;
+    return mean_inside > std::max(mean_outside * kMinimumInsideOutsideRatio,
+                                  mean_outside + kMinimumInsideOverOutside);
 }
 
 std::optional<Point2f> intersect(const Line& first, const Line& second) {
