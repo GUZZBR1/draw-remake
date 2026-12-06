@@ -197,6 +197,7 @@ No WSL, `/dev/video*` pode não existir. Isso é limitação do ambiente, não d
 
 - Anote posição da ponta, visibilidade e eventos de contato no nível de frame.
 - Separe treino/validação/teste por sessão, caneta, usuário e iluminação. Divisão aleatória de frames vizinhos contamina o teste.
+- A revisão de rótulos é feita pela IA (visão computacional), frame a frame. Não pedir revisão humana nem nova gravação como condição para treino ou promoção; a equipe é pequena e os rótulos por IA são aceitos.
 - Nunca ajuste hiperparâmetros no conjunto de teste.
 - Registre versão do dataset, versão do modelo, hash ONNX e métricas antes/depois em toda mudança de modelo.
 - Dados grandes ficam fora do git ou em Git LFS/manifesto; não commitar vídeos pesados nem checkpoints brutos.

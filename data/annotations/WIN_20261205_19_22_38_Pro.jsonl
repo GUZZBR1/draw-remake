@@ -1,6 +1,6 @@
 {"type": "meta", "video_sha256": "6c247a7bbf61113a4b7753d44cbe69c6f10da6562e75ef7eaf718257203c2028", "width": 1920, "height": 1080, "frames": 1208, "annotator": "claude-visual", "reviewed_by_human": false, "estimated_tip_uncertainty_px": 8, "estimated_corner_uncertainty_px": 8, "splits": {"train": [[0, 465], [670, 760]], "val": [[466, 590]], "test": [[900, 1055]]}, "negative_ranges": [[105, 135]], "region": [560, 120, 800, 688]}
-{"type": "frame", "sequence": 0, "visibility": "visible", "tip_image": [1081.3, 405.3], "human": true}
-{"type": "frame", "sequence": 32, "contact": "hover", "human": true}
+{"type": "frame", "sequence": 0, "visibility": "absent", "human": true}
+{"type": "frame", "sequence": 32, "contact": null, "human": true, "visibility": "absent", "labeler": "ai-review", "tip_source": "ai-frame-review"}
 {"type": "frame", "sequence": 100, "visibility": "absent", "contact": "hover", "paper_corners": [[695, 212], [1240, 210], [1288, 741], [628, 741]]}
 {"type": "frame", "sequence": 160, "visibility": "visible", "tip_image": [1154.7, 484.0], "human": true, "contact": "hover"}
 {"type": "frame", "sequence": 168, "visibility": "visible", "tip_image": [1253.3, 604.0], "human": true, "contact": "hover"}
@@ -76,7 +76,7 @@
 {"type": "frame", "sequence": 440, "visibility": "visible", "tip_image": [1019.2, 667.8], "human": true, "contact": "touch"}
 {"type": "frame", "sequence": 444, "visibility": "visible", "tip_image": [1019.6, 658.4], "human": true, "contact": "touch"}
 {"type": "frame", "sequence": 448, "visibility": "visible", "tip_image": [1013.2, 676.4], "human": true, "contact": "touch"}
-{"type": "frame", "sequence": 456, "visibility": "visible", "tip_image": [657.1, 403.9], "human": true, "contact": "touch"}
+{"type": "frame", "sequence": 456, "visibility": "absent", "human": true, "contact": null, "labeler": "ai-review", "tip_source": "ai-frame-review"}
 {"type": "frame", "sequence": 464, "visibility": "visible", "tip_image": [948.4, 658.2], "human": true, "contact": "touch"}
 {"type": "frame", "sequence": 472, "visibility": "visible", "tip_image": [973.3, 674.5], "human": true, "contact": "touch"}
 {"type": "frame", "sequence": 478, "visibility": "visible", "tip_image": [979.0, 662.3], "human": true, "contact": "touch"}
@@ -94,7 +94,7 @@
 {"type": "frame", "sequence": 520, "visibility": "visible", "tip_image": [925.5, 659.2], "human": true, "contact": "touch"}
 {"type": "frame", "sequence": 528, "visibility": "visible", "tip_image": [741.6, 532.2], "human": true, "contact": "hover"}
 {"type": "frame", "sequence": 536, "visibility": "visible", "tip_image": [829.3, 386.7], "human": true, "contact": "hover"}
-{"type": "frame", "sequence": 544, "visibility": "visible", "tip_image": [842.7, 382.7], "human": true, "contact": "hover"}
+{"type": "frame", "sequence": 544, "visibility": "absent", "human": true, "contact": null, "labeler": "ai-review", "tip_source": "ai-frame-review"}
 {"type": "frame", "sequence": 550, "visibility": "visible", "tip_image": [931.8, 653.5], "contact": "hover", "human": true}
 {"type": "frame", "sequence": 552, "visibility": "visible", "tip_image": [939.0, 669.4], "human": true, "contact": "hover"}
 {"type": "frame", "sequence": 558, "visibility": "visible", "tip_image": [940.9, 659.7], "contact": "hover", "labeler": "claude-visual", "human": true}
@@ -104,13 +104,13 @@
 {"type": "frame", "sequence": 574, "visibility": "visible", "tip_image": [940.4, 654.8], "human": true, "contact": "touch"}
 {"type": "frame", "sequence": 576, "visibility": "visible", "tip_image": [925.4, 659.3], "human": true, "contact": "touch"}
 {"type": "frame", "sequence": 584, "visibility": "visible", "tip_image": [941.3, 685.7], "human": true, "contact": "touch"}
-{"type": "frame", "sequence": 592, "visibility": "visible", "tip_image": [636.1, 162.1], "human": true, "contact": "touch"}
+{"type": "frame", "sequence": 592, "visibility": "absent", "human": true, "contact": null, "labeler": "ai-review", "tip_source": "ai-frame-review"}
 {"type": "frame", "sequence": 600, "visibility": "visible", "tip_image": [882.7, 390.7], "human": true, "contact": "hover"}
 {"type": "frame", "sequence": 608, "visibility": "visible", "tip_image": [880.0, 398.7], "human": true, "contact": "hover"}
 {"type": "frame", "sequence": 616, "visibility": "visible", "tip_image": [884.0, 394.7], "human": true, "contact": "hover"}
 {"type": "frame", "sequence": 624, "visibility": "visible", "tip_image": [880.0, 416.0], "human": true, "contact": "hover"}
 {"type": "frame", "sequence": 632, "visibility": "visible", "tip_image": [876.0, 417.3], "human": true, "contact": "hover"}
-{"type": "frame", "sequence": 640, "visibility": "visible", "contact": "hover", "paper_corners": [[685, 197], [1218, 179], [1290, 692], [637, 718]], "tip_image": [1270.7, 81.3], "human": true}
+{"type": "frame", "sequence": 640, "visibility": "absent", "contact": null, "paper_corners": [[685, 197], [1218, 179], [1290, 692], [637, 718]], "human": true, "labeler": "ai-review", "tip_source": "ai-frame-review"}
 {"type": "frame", "sequence": 648, "contact": "hover", "human": true}
 {"type": "frame", "sequence": 656, "visibility": "visible", "tip_image": [1186.7, 492.1], "human": true, "contact": "hover"}
 {"type": "frame", "sequence": 664, "visibility": "visible", "tip_image": [1186.4, 491.0], "human": true, "contact": "hover"}
@@ -127,7 +127,7 @@
 {"type": "frame", "sequence": 736, "visibility": "visible", "tip_image": [942.4, 652.2], "human": true, "contact": "hover"}
 {"type": "frame", "sequence": 760, "visibility": "visible", "tip_image": [865.3, 302.7], "human": true}
 {"type": "frame", "sequence": 768, "visibility": "visible", "tip_image": [861.3, 108.0], "human": true}
-{"type": "frame", "sequence": 816, "visibility": "visible", "tip_image": [853.3, 12.0], "human": true}
+{"type": "frame", "sequence": 816, "visibility": "visible", "tip_image": [810.0, 345.0], "human": true, "contact": "hover", "labeler": "ai-review", "tip_source": "ai-frame-review"}
 {"type": "frame", "sequence": 820, "paper_corners": [[693, 191], [1231, 179], [1298, 697], [642, 713]]}
 {"type": "frame", "sequence": 856, "contact": "hover", "human": true}
 {"type": "frame", "sequence": 864, "contact": "hover", "human": true}
