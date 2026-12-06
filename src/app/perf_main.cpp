@@ -14,9 +14,7 @@
 #ifdef DRAWREMAKE_HAS_ONNX
 #include "tracking/onnx_tip_model.hpp"
 #endif
-#include "contact/composite_contact_evidence.hpp"
-#include "contact/ink_trail_contact_evidence.hpp"
-#include "contact/shadow_contact_evidence.hpp"
+#include "contact/contact_classifier.hpp"
 #include "ink/ink_engine.hpp"
 
 namespace {
@@ -145,11 +143,22 @@ int main(int argc, char** argv) {
             throw std::runtime_error("--pen-model requer build com DRAWREMAKE_ONNXRUNTIME_ROOT");
         }
 #endif
-        drawremake::ShadowContactEvidenceExtractor shadow_evidence;
-        drawremake::InkTrailContactEvidenceExtractor ink_evidence;
-        drawremake::CompositeContactEvidenceExtractor contact_evidence;
-        contact_evidence.addExtractor(&shadow_evidence);
-        contact_evidence.addExtractor(&ink_evidence);
+        class ModelContactEvidenceExtractor final : public drawremake::ContactEvidenceExtractor {
+        public:
+            [[nodiscard]] drawremake::ContactFeatures extract(const drawremake::FramePacket& frame,
+                                                              const drawremake::PenObservation& pen) override {
+                drawremake::ContactFeatures f;
+                f.sequence = frame.sequence;
+                f.timestamp_ns = frame.timestamp_ns;
+                f.pen_visible = pen.tip_visible;
+                if (pen.contact_probability.has_value()) {
+                    f.touch_score = *pen.contact_probability;
+                    f.evidence_confidence = pen.confidence;
+                }
+                return f;
+            }
+        };
+        ModelContactEvidenceExtractor contact_evidence;
         drawremake::ContactClassifier contact_classifier;
         drawremake::InkEngine ink;
         drawremake::PenObserver* observer = pen_tracker.get();

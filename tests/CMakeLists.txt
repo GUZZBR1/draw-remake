@@ -6,14 +6,12 @@ add_executable(drawremake_unit_tests
     unit/test_frame_sources.cpp
     unit/test_homography.cpp
     unit/test_ink_engine.cpp
-    unit/test_ink_trail_contact_evidence.cpp
     unit/test_jsonl.cpp
     unit/test_model_pen_tracker.cpp
     unit/test_one_euro_filter.cpp
     unit/test_paper_tracker.cpp
     unit/test_pen_tracker.cpp
     unit/test_replay_pipeline.cpp
-    unit/test_shadow_contact_evidence.cpp
     unit/test_telemetry.cpp
 )
 
