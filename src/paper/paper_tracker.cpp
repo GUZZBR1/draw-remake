@@ -154,6 +154,15 @@ Detection detectPaper(const FramePacket& frame,
             const double hull_area = hull.empty() ? area : cv::contourArea(hull);
             const double contour_solidity = hull_area > 0.0 ? std::clamp(area / hull_area, 0.0, 1.0) : 0.0;
 
+            // A full-frame contour is a segmentation failure, not a sheet: on a featureless frame
+            // Otsu splits the whole image and `minAreaRect`/`approxPolyDP` happily describe the
+            // frame itself. Accepting that as a corner quad is what let a lost tracker keep
+            // re-locking onto nothing.
+            const double fraction = area / frame_area;
+            if (fraction > config.max_area_fraction) {
+                continue;
+            }
+
             best_area = area;
             best_solidity = contour_solidity;
             best_corners.clear();
@@ -169,6 +178,10 @@ Detection detectPaper(const FramePacket& frame,
         double fallback_area = 0.0;
         double fallback_solidity = 0.0;
         best_corners = largestContourRectangle(contours, minimum_area, fallback_area, fallback_solidity);
+        // Same rejection for the rotated-rectangle path: never let the frame itself become the sheet.
+        if (fallback_area / frame_area > config.max_area_fraction) {
+            best_corners.clear();
+        }
         best_area = fallback_area;
         best_solidity = fallback_solidity * 0.8;
         rectangle_fallback = !best_corners.empty();
@@ -302,7 +315,21 @@ PaperState PaperTracker::update(const FramePacket& frame) {
     // writing on the sheet (the quad then has to keep up with the hand).
     ++frames_since_detection_;
     const bool periodic_due = frames_since_detection_ >= std::max(1, config_.detection_interval_frames);
-    const bool high_confidence = has_last_detection_confidence_ && last_detection_confidence_ >= 0.90F;
+    // The republish path may only SKIP work that would confirm a sheet that is already trusted.
+    // Three conditions are load-bearing:
+    //  - the lock is already established (consecutive_detections_ >= required): otherwise a single
+    //    good frame would be republished as "locked" and the warm-up contract, and the golden
+    //    "detecting, detecting, locked..." sequence, would be skipped;
+    //  - missed_frames_ == 0: once a detection has failed the sheet is degraded and must be coasted
+    //    (and eventually lost), not served as Locked off a stale confidence;
+    //  - previous_homography_: the address is dropped when the sheet is gone, so there is nothing
+    //    to republish. Without the last two a tracker that lost the sheet re-locked onto nothing
+    //    every detection_interval_frames and never reached Lost.
+    const bool already_locked =
+        consecutive_detections_ >= std::max(1, config_.consecutive_detections_required);
+    const bool high_confidence = already_locked && has_last_detection_confidence_ &&
+                                 last_detection_confidence_ >= 0.90F && missed_frames_ == 0 &&
+                                 previous_homography_.has_value();
     if (high_confidence && !periodic_due) {
         const bool stroke_in_progress =
             pen_tip_normalized_.has_value() && pen_tip_normalized_->x >= -0.1F && pen_tip_normalized_->x <= 1.1F &&

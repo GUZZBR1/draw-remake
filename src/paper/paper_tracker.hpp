@@ -36,6 +36,10 @@ struct PaperTrackerConfig {
     EdgeQuadTrackerConfig edge_tracking;
     int detection_width = 480;
     float min_area_fraction = 0.08F;
+    // A contour covering essentially the entire frame is a segmentation failure (e.g. Otsu on a
+    // featureless image), never a sheet. Keep it below 1.0 so a real sheet hugging the border still
+    // passes.
+    float max_area_fraction = 0.92F;
     int consecutive_detections_required = 3;
     // While locked, re-run full detection only every Nth frame and when the confident pad is
     // being written on; the rest of the time the previous quad is republished untouched.
