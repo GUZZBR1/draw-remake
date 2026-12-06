@@ -176,7 +176,15 @@ def load_initial_checkpoint(path, holdout_names, allow_unknown_provenance=False,
                 f'checkpoint {path} contaminado: sobreposição com holdout '
                 f'(clips={overlap_names}, video_sha256={overlap_vid}, annotations_sha256={overlap_ann})'
             )
-        has_cumulative_hashes = ('trained_video_sha256' in provenance and 'trained_annotations_sha256' in provenance)
+        trained_clips_list = provenance.get('trained_clips', [])
+        trained_vid_list = provenance.get('trained_video_sha256')
+        trained_ann_list = provenance.get('trained_annotations_sha256')
+        has_cumulative_hashes = (
+            isinstance(trained_vid_list, list)
+            and isinstance(trained_ann_list, list)
+            and len(trained_vid_list) == len(trained_clips_list)
+            and len(trained_ann_list) == len(trained_clips_list)
+        )
         parent_status = provenance.get('parent_provenance_status', 'none')
         if parent_status == 'unknown' or not has_cumulative_hashes:
             if not allow_unknown_provenance:

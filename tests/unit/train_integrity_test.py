@@ -100,6 +100,25 @@ def test_provenance_guard(train):
         _, status, _ = train.load_initial_checkpoint(str(incomplete_pt), ['clip_b.mp4'], allow_unknown_provenance=True)
         assert status == 'unknown'
 
+        # Issue #16: empty hash lists when trained_clips is non-empty must be treated as unknown
+        empty_hash_pt = Path(tmp) / 'empty_hash.pt'
+        torch.save({
+            'state_dict': state,
+            'provenance': {
+                'trained_clips': ['clip_a.mp4'],
+                'trained_video_sha256': [],
+                'trained_annotations_sha256': [],
+                'parent_provenance_status': 'verified',
+            },
+        }, empty_hash_pt)
+        try:
+            train.load_initial_checkpoint(str(empty_hash_pt), ['clip_b.mp4'], allow_unknown_provenance=False)
+            raise AssertionError('expected ValueError for empty hash lists')
+        except ValueError as exc:
+            assert 'incompleta' in str(exc)
+        _, status, _ = train.load_initial_checkpoint(str(empty_hash_pt), ['clip_b.mp4'], allow_unknown_provenance=True)
+        assert status == 'unknown'
+
         try:
             train.load_initial_checkpoint(str(clean_pt), ['clip_a.mp4'])
             raise AssertionError('expected ValueError on holdout contamination')
