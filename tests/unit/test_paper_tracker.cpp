@@ -1092,7 +1092,7 @@ TEST(PaperTrackerTest, AMarginOnOneSideDoesNotExcuseACutOnTheOther) {
     // reasons: one because the sheet really ends just inside it, another because the sheet runs off
     // the picture. Confirming "a margin" on the first touched side used to accept the whole contour,
     // so a sheet that was 6 px from the left border but extended past the right one was published as
-    // a complete page - and PageDiffEngine rectified the fragment as if it were the whole sheet.
+    // a complete page - and downstream consumers rectified the fragment as if it were the whole sheet.
     constexpr int width = 1920;
     constexpr int height = 1080;
     struct Case {
