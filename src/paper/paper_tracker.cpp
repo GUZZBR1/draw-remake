@@ -54,10 +54,63 @@ double quadRotationBetween(const Quad& from, const Quad& to) {
     return total / static_cast<double>(from.size());
 }
 
+// Does the ORIGINAL (unprocessed) image still show a sheet/background transition between the
+// mask boundary and the frame edge? The mask is built after a downscale, a blur and a morphological
+// CLOSE, and that close bridges a gap of a few pixels - so a sheet that is entirely visible with a
+// small margin comes out with a mask that touches the frame edge and is indistinguishable from a
+// sheet that really runs off the picture. The original image has no such bias.
+//
+// `edge` selects which frame boundary to test (0 left, 1 top, 2 right, 3 bottom). Returns true when
+// the transition IS present in the original, i.e. the sheet is genuinely inside the frame.
+bool originalShowsSheetEdgeNearFrameBorder(const cv::Mat& gray, const int edge, const int band_px) {
+    if (gray.empty()) {
+        return false;
+    }
+    const int width = gray.cols;
+    const int height = gray.rows;
+    const bool horizontal = edge == 0 || edge == 2;
+    const int limit = horizontal ? width : height;
+    const int span = horizontal ? height : width;
+    if (limit <= 2 || span <= 2) {
+        return false;
+    }
+    const int band = std::clamp(band_px, 1, limit);
+    // Walk AT MOST `band` pixels in from the boundary and look for the largest jump along a line
+    // parallel to that boundary. A real edge gives a big step within the band; a mask artefact
+    // (the close bridging an already-clean margin) gives none, because the original really does
+    // have a margin there.
+    double best_jump = 0.0;
+    constexpr int kLines = 12;
+    for (int line = 0; line < kLines; ++line) {
+        const int offset = std::max(1, span / (kLines + 1)) * (line + 1);
+        if (offset >= span) {
+            break;
+        }
+        double previous = -1.0;
+        for (int step = 0; step <= band; ++step) {
+            int x = 0;
+            int y = 0;
+            switch (edge) {
+                case 0: x = step; y = offset; break;
+                case 1: x = offset; y = step; break;
+                case 2: x = width - 1 - step; y = offset; break;
+                default: x = offset; y = height - 1 - step; break;
+            }
+            const double value = static_cast<double>(gray.at<unsigned char>(y, x));
+            if (previous >= 0.0) {
+                best_jump = std::max(best_jump, std::abs(value - previous));
+            }
+            previous = value;
+        }
+    }
+    return best_jump >= 40.0;
+}
+
 bool coincidesWithFrameBorder(const std::vector<cv::Point>& contour,
                               const int width,
                               const int height,
-                              const PaperTrackerConfig& config) {
+                              const PaperTrackerConfig& config,
+                              const cv::Mat& original = cv::Mat()) {
     if (width <= 0 || height <= 0 || contour.size() < 3) {
         return false;
     }
@@ -133,10 +186,46 @@ bool coincidesWithFrameBorder(const std::vector<cv::Point>& contour,
         return point.x <= 0 || point.y <= 0 || static_cast<double>(point.x) >= edge_x ||
                static_cast<double>(point.y) >= edge_y;
     };
+    bool touches_frame_edge = false;
+    std::array<bool, 4> edge_touched{false, false, false, false};
     for (const cv::Point& point : contour) {
-        if (on_frame_edge(point)) {
+        if (!on_frame_edge(point)) {
+            continue;
+        }
+        touches_frame_edge = true;
+        if (point.x <= 0) {
+            edge_touched[0] = true;
+        }
+        if (point.y <= 0) {
+            edge_touched[1] = true;
+        }
+        if (static_cast<double>(point.x) >= static_cast<double>(width - 1)) {
+            edge_touched[2] = true;
+        }
+        if (static_cast<double>(point.y) >= static_cast<double>(height - 1)) {
+            edge_touched[3] = true;
+        }
+    }
+    if (touches_frame_edge) {
+        if (original.empty()) {
             return true;
         }
+        // The mask touches the frame edge. That can be a real crop - or an artefact of the
+        // downscale + blur + morphological CLOSE, which bridges a small margin and makes a fully
+        // visible sheet look cut. Measured: a 1920x1080 frame with the sheet 6 px from the left
+        // border had min 55 along the mid-row after thresholding and 0 after the close, so the
+        // sheet was rejected while wholly inside the picture. Confirm on the ORIGINAL image: a
+        // real crop leaves no sheet/background transition in the band, a bridged margin does.
+        const int original_band = std::max(
+            4, static_cast<int>(std::lround(static_cast<double>(config.frame_border_margin_px) /
+                                            std::max(1.0e-6, 0.75))));
+        for (int edge = 0; edge < 4; ++edge) {
+            if (edge_touched[static_cast<std::size_t>(edge)] &&
+                originalShowsSheetEdgeNearFrameBorder(original, edge, original_band)) {
+                return false;  // the sheet genuinely ends inside the frame: not a crop
+            }
+        }
+        return true;
     }
 
     return border_length / perimeter >= static_cast<double>(config.frame_border_perimeter_fraction);
@@ -279,7 +368,7 @@ Detection detectPaper(const FramePacket& frame,
             // Reject contours that trace the frame border: that is a segmentation failure (Otsu
             // on a featureless frame describes the whole image), never a sheet. Deliberately not
             // an area ceiling - a real sheet framed tightly against the edges is large too.
-            if (coincidesWithFrameBorder(contour, processing.cols, processing.rows, config)) {
+            if (coincidesWithFrameBorder(contour, processing.cols, processing.rows, config, gray)) {
                 continue;
             }
 
@@ -301,7 +390,7 @@ Detection detectPaper(const FramePacket& frame,
         best_corners = largestContourRectangle(contours, minimum_area, fallback_area, fallback_solidity, fallback_source);
         // Same criterion as the quad path: the frame itself must never become the sheet.
         if (fallback_source != nullptr &&
-            coincidesWithFrameBorder(*fallback_source, processing.cols, processing.rows, config)) {
+            coincidesWithFrameBorder(*fallback_source, processing.cols, processing.rows, config, gray)) {
             best_corners.clear();
         }
         best_area = fallback_area;

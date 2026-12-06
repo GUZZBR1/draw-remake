@@ -304,6 +304,83 @@ FramePacket makeSyntheticSheet(std::uint64_t sequence, const Quad& corners_px) {
                                    height, PixelFormat::Gray8, std::move(pixels));
 }
 
+// Draws a sheet that carries a U-shaped dark print inset from three of its sides, optionally with a
+// soft shadow band over the top edge. The print gives high-contrast lines 40 px inside the real
+// border on left, right and bottom; with the top edge softened, the close window can only corroborate
+// three sides, which is exactly the situation that used to re-fit the sides that were already right.
+FramePacket makeSyntheticSheetWithPrint(std::uint64_t sequence, const Quad& corners_px, bool soft_top,
+                                       bool with_print) {
+    constexpr int width = 640;
+    constexpr int height = 480;
+    std::vector<std::byte> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height),
+                                  std::byte{120});
+    const auto inside = [&corners_px](float x, float y) {
+        int positive = 0;
+        int negative = 0;
+        for (std::size_t i = 0; i < corners_px.size(); ++i) {
+            const Point2f& a = corners_px[i];
+            const Point2f& b = corners_px[(i + 1) % corners_px.size()];
+            const float side = (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+            positive += side > 0.0F ? 1 : 0;
+            negative += side < 0.0F ? 1 : 0;
+        }
+        return positive == 0 || negative == 0;
+    };
+    const float top = corners_px[0].y;
+    const float left = corners_px[0].x;
+    const float right = corners_px[1].x;
+    const float bottom = corners_px[2].y;
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const auto fx = static_cast<float>(x);
+            const auto fy = static_cast<float>(y);
+            if (inside(fx, fy)) {
+                auto value = 245.0F;
+                if (soft_top && fy < top + 18.0F) {
+                    value = 245.0F;  // shadow edge is softened below, inside the sheet
+                }
+                pixels[static_cast<std::size_t>(y * width + x)] =
+                    std::byte{static_cast<std::uint8_t>(std::lround(value))};
+            }
+        }
+    }
+    if (soft_top) {
+        // Ramp the background into the sheet over 18 px so the top border has no sharp gradient.
+        for (int y = static_cast<int>(top) - 18; y < static_cast<int>(top); ++y) {
+            if (y < 0) {
+                continue;
+            }
+            const float t = static_cast<float>(y - (static_cast<int>(top) - 18) + 1) / 19.0F;
+            const auto value = static_cast<std::uint8_t>(std::lround(120.0F + 125.0F * t));
+            for (int x = static_cast<int>(left); x < static_cast<int>(right); ++x) {
+                pixels[static_cast<std::size_t>(y * width + x)] = std::byte{value};
+            }
+        }
+    }
+    if (with_print) {
+        const auto plot = [&pixels](float x, float y, std::uint8_t value) {
+            const int ix = static_cast<int>(std::lround(x));
+            const int iy = static_cast<int>(std::lround(y));
+            if (ix < 0 || iy < 0 || ix >= width || iy >= height) {
+                return;
+            }
+            pixels[static_cast<std::size_t>(iy * width + ix)] = std::byte{value};
+        };
+        // 40 px inset on left, right and bottom, 4 px thick, very dark.
+        for (int t = -2; t <= 2; ++t) {
+            for (float y = top + 40.0F; y <= bottom - 40.0F; y += 1.0F) {
+                plot(left + 40.0F + static_cast<float>(t), y, 5);
+                plot(right - 40.0F + static_cast<float>(t), y, 5);
+            }
+            for (float x = left + 40.0F; x <= right - 40.0F; x += 1.0F) {
+                plot(x, bottom - 40.0F + static_cast<float>(t), 5);
+            }
+        }
+    }
+    return FramePacket::fromVector(sequence, static_cast<drawremake::TimestampNs>(sequence) * 33'333'333,
+                                   width, height, PixelFormat::Gray8, std::move(pixels));
+}
+
 Quad rotateAbout(const Quad& quad, float degrees, float cx, float cy) {
     const float radians = degrees * 3.14159265358979323846F / 180.0F;
     const float cosine = std::cos(radians);
@@ -936,6 +1013,92 @@ TEST(PaperTrackerTest, SheetLeavingTheFrameIsNotTreatedAsAWholeSheet) {
             EXPECT_FALSE(state.image_to_normalized.has_value())
                 << test.name << ": a cropped sheet must not produce an address";
         }
+    }
+}
+
+TEST(PaperTrackerTest, SheetWhollyInsideWithANarrowMarginIsStillLocked) {
+    // Segmentation downsamples, blurs and morphologically CLOSES the signal before it looks for a
+    // contour. The close bridges a gap of a few pixels, so a sheet that is entirely visible but
+    // only a handful of pixels from the border produced a mask that touched the frame edge and was
+    // rejected as cropped. Measured on 1920x1080 with the sheet 6 px from the left border: the
+    // minimum along the mid-row is 55 after thresholding and 0 after the close. The sheet is
+    // wholly inside the picture, so the tracker must lock and publish an address.
+    constexpr int width = 1920;
+    constexpr int height = 1080;
+    struct Case {
+        int left_margin;
+        bool expect_lock;
+    };
+    // A sheet only 6 px from EVERY border is a different question: it cannot be told apart from a
+    // sheet exactly filling the frame, and that stays rejected. The margins below keep three sides
+    // in the middle of the picture and vary the side that gets close to the border.
+    const Case cases[] = {{6, true}, {8, true}, {12, true}, {40, true}};
+    for (const auto& test : cases) {
+        PaperTracker tracker;
+        PaperState state;
+        for (std::uint64_t sequence = 0; sequence < 6; ++sequence) {
+            state = tracker.update(makeDeskWithSheet(sequence, test.left_margin, 120, 1560, 960,
+                                                     width, height));
+        }
+        EXPECT_TRUE(state.image_to_normalized.has_value())
+            << "left margin " << test.left_margin << " px: the sheet is wholly inside the frame";
+        EXPECT_EQ(state.status, PaperStatus::Locked) << "left margin " << test.left_margin << " px";
+    }
+}
+
+TEST(PaperTrackerTest, SheetTouchingThreeBordersIsStillRejectedAsCropped) {
+    // The narrow-margin tolerance above must not turn into a licence for accepting a fragment.
+    // Here the sheet really does run off three sides, so the visible contour is a rectangle the
+    // camera never saw and no address may be published.
+    constexpr int width = 1920;
+    constexpr int height = 1080;
+    PaperTracker tracker;
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+        state = tracker.update(makeDeskWithSheet(sequence, -300, -200, 1600, 1400, width, height));
+    }
+    EXPECT_FALSE(state.image_to_normalized.has_value())
+        << "a sheet cropped on three sides must not produce an address";
+}
+
+TEST(PaperTrackerTest, QuadReturnsToTheRealBorderAfterAnOcclusionLifts) {
+    // A printed frame or a shadow can corroborate three sides while the fourth is covered. The fit
+    // must keep the true border for the covered side and, once the occlusion lifts, report the real
+    // edge again. The failure this locks down: the mixed fit fell through to the global wide search,
+    // which re-fitted the three sides that were already correct onto the print, and the quad then
+    // stayed pinned to the printed lines forever - the sheet effectively shrank by 40 px a side even
+    // though nothing moved.
+    const Quad base{{{160.0F, 100.0F}, {480.0F, 100.0F}, {480.0F, 380.0F}, {160.0F, 380.0F}}};
+    PaperTrackerConfig config;
+    config.calibrated_corners_normalized = Quad{{{160.0F / 639.0F, 100.0F / 479.0F},
+                                                {480.0F / 639.0F, 100.0F / 479.0F},
+                                                {480.0F / 639.0F, 380.0F / 479.0F},
+                                                {160.0F / 639.0F, 380.0F / 479.0F}}};
+    PaperTracker tracker(config);
+
+    std::uint64_t sequence = 0;
+    // Seed on the clean sheet so the tracker knows the true border.
+    for (int index = 0; index < 6; ++index) {
+        (void)tracker.update(makeSyntheticSheetWithPrint(sequence++, base, false, false));
+    }
+
+    // The top edge is covered by a soft shadow; the U print corroborates the other three sides.
+    for (int index = 0; index < 8; ++index) {
+        const auto state = tracker.update(makeSyntheticSheetWithPrint(sequence++, base, true, true));
+        ASSERT_TRUE(state.image_to_normalized.has_value()) << "frame " << index;
+        // While occluded the top may drift a little, but it must not collapse onto the print.
+        EXPECT_NEAR(state.corners_image[0].y, base[0].y, 15.0F)
+            << "frame " << index << ": the top edge was dragged onto the printed line";
+    }
+
+    // The occlusion lifts. Every side must return to the real border, not stay on the print.
+    for (int index = 0; index < 10; ++index) {
+        const auto state = tracker.update(makeSyntheticSheetWithPrint(sequence++, base, false, true));
+        ASSERT_TRUE(state.image_to_normalized.has_value()) << "recovery frame " << index;
+        EXPECT_NEAR(state.corners_image[0].x, base[0].x, 6.0F) << "recovery " << index << " left";
+        EXPECT_NEAR(state.corners_image[1].x, base[1].x, 6.0F) << "recovery " << index << " right";
+        EXPECT_NEAR(state.corners_image[2].y, base[2].y, 6.0F) << "recovery " << index << " bottom";
+        EXPECT_NEAR(state.corners_image[0].y, base[0].y, 6.0F) << "recovery " << index << " top";
     }
 }
 

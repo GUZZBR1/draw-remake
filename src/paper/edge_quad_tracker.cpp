@@ -10,6 +10,10 @@ namespace {
 constexpr int kSamples = 48;
 constexpr int kMaxRadius = 48;
 constexpr int kGradientSpan = 4;
+// How far to either side of a candidate edge the paper/background check probes. Must clear the
+// thickness of a printed stroke (a few px, widened by blur) so both probes land on paper when the
+// line is print, and on paper/desk when it is the real edge.
+constexpr float kSheetProbeInset = 14.0F;
 
 struct Line {
     Point2f a{};
@@ -181,6 +185,61 @@ std::optional<Line> fitSide(const FramePacket& frame,
                 {b.x + normal.x * (intercept + slope), b.y + normal.y * (intercept + slope)}};
 }
 
+// A line found in the WIDE window is only allowed to replace a side if it actually separates the
+// sheet from what is behind it: paper (bright) on the inside, background (dark) on the outside.
+// The wide window reaches printed content inside the sheet - a ruled line, a logo, a table - and
+// such a line has paper on BOTH sides, which is what distinguishes it from the physical edge.
+//
+// Measured: a printed line 34 px inside the sheet crossing the top edge survived the shadow that
+// hid the real edge, the fit locked onto the print, and once the shadow lifted the real edge was
+// ~40 px outside the close window while the print stayed inside it - so the top stayed 40 px off
+// for every subsequent frame and every stroke was addressed against the wrong rectangle.
+bool separatesSheetFromBackground(const FramePacket& frame, const Point2f& a, const Point2f& b, const Line& line,
+                                  const float inset_px) {
+    const float length = std::hypot(b.x - a.x, b.y - a.y);
+    if (!(length > 16.0F)) {
+        return false;
+    }
+    const Point2f normal{(b.y - a.y) / length, -(b.x - a.x) / length};  // outward
+    const float line_length = std::hypot(line.b.x - line.a.x, line.b.y - line.a.y);
+    if (!(line_length > 16.0F)) {
+        return false;
+    }
+    // Probe a band on each side and take the BRIGHTEST sample, not the mean at one distance: a
+    // printed stroke is only a few px thick, so a single probe distance can land inside it and make
+    // print look like an edge (measured: a 5 px rule gave in=245 / out=5 with a 6 px inset, which
+    // is exactly what a real paper/desk step looks like).
+    float inside_sum = 0.0F;
+    float outside_sum = 0.0F;
+    int samples = 0;
+    constexpr int kProbes = 12;
+    constexpr int kDepths = 4;
+    for (int index = 0; index < kProbes; ++index) {
+        const float t = 0.15F + 0.70F * static_cast<float>(index) / static_cast<float>(kProbes - 1);
+        const Point2f base{line.a.x + (line.b.x - line.a.x) * t, line.a.y + (line.b.y - line.a.y) * t};
+        float inside_best = 0.0F;
+        float outside_best = 0.0F;
+        for (int depth = 1; depth <= kDepths; ++depth) {
+            const float distance = inset_px * static_cast<float>(depth) / static_cast<float>(kDepths);
+            inside_best = std::max(inside_best, bilinear(frame, base.x - normal.x * distance,
+                                                         base.y - normal.y * distance));
+            outside_best = std::max(outside_best, bilinear(frame, base.x + normal.x * distance,
+                                                           base.y + normal.y * distance));
+        }
+        inside_sum += inside_best;
+        outside_sum += outside_best;
+        ++samples;
+    }
+    if (samples == 0) {
+        return false;
+    }
+    const float mean_inside = inside_sum / static_cast<float>(samples);
+    const float mean_outside = outside_sum / static_cast<float>(samples);
+    // Paper is brighter than a desk by a wide margin even in poor light; a printed line has paper on
+    // both sides, so the two probes come back nearly equal.
+    return mean_inside - mean_outside > 30.0F && mean_inside > 90.0F;
+}
+
 std::optional<Point2f> intersect(const Line& first, const Line& second) {
     const Point2f r{first.b.x - first.a.x, first.b.y - first.a.y};
     const Point2f s{second.b.x - second.a.x, second.b.y - second.a.y};
@@ -233,7 +292,10 @@ std::optional<EdgeQuadFit> trackQuadEdges(const FramePacket& frame,
                     radius_px < kMaxRadius) {
                     float wide_support = 0.0F;
                     const auto wide = fitSide(frame, a, b, config, kMaxRadius, wide_support);
-                    if (wide.has_value() && wide_support >= config.min_side_support) {
+                    // Only accept it if it is the sheet/desk transition and not printed content
+                    // inside the sheet; otherwise keep the calibrated line and stay degraded.
+                    if (wide.has_value() && wide_support >= config.min_side_support &&
+                        separatesSheetFromBackground(frame, a, b, *wide, kSheetProbeInset)) {
                         line = wide;
                         support = wide_support;
                     }
@@ -265,12 +327,22 @@ std::optional<EdgeQuadFit> trackQuadEdges(const FramePacket& frame,
     };
 
     // Close window first, so a static sheet is anchored by the edge it was calibrated on rather
-    // than by printed content inside it. If that leaves any side uncorroborated, the wide window
-    // retries just those sides before a stale line is accepted.
-    if (const auto close = solve(config.search_radius_px / 2, true);
-        close.has_value() && close->corroborated_sides == 4) {
+    // than by printed content inside it. The close pass already retries a side it cannot
+    // corroborate in the wide window, so if it produced anything usable it has done all the
+    // widening that is safe.
+    //
+    // Returning the close-window fit even when it has three corroborated sides is load-bearing: a
+    // global wide pass re-fit the sides that WERE corroborated, and with an occluded side those
+    // three sides are wide open to high-contrast printed content inside the sheet. Measured with a
+    // U-shaped printed border inset 40 px and a shadow over the top edge: the global pass replaced
+    // left/right/bottom with the print (203/437/337 against a true 160/480/380) and stayed there
+    // for every frame after the shadow was removed, so the strokes were addressed to the inside of
+    // the U. A three-sided fit keeps those sides on the edge the sheet was calibrated on.
+    if (const auto close = solve(config.search_radius_px / 2, true); close.has_value()) {
         return close;
     }
+    // Nothing in the close window at all (the whole quad moved, e.g. a fast slide): only then is a
+    // global wide pass the right tool.
     return solve(config.search_radius_px, false);
 }
 
