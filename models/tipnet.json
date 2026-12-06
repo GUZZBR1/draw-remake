@@ -1,208 +1,2693 @@
 {
- "model_sha256": "2c38c2cddd9c1dd12c40090f5199cc413480b1db6f2a097e74b81b626bba7672",
- "annotations_sha256": "784e692d312e469dc6a2d9a6ddf09c6e8245774b64d08d1f0d411f6395667a4d",
+ "model_sha256": "b313c8f6bfa02f0552fa6970d49a1b94200fde688e4a2ee4b459426336c71387",
+ "initial_checkpoint_sha256": "cb464224c99d3ef3987631229792928462f69359f209baa960b7908afff7ad94",
+ "learning_rate": 0.001,
  "seed": 7,
- "iterations": 6000,
- "splits": {
-  "train": [
-   [
-    0,
-    465
-   ],
-   [
-    670,
-    760
-   ]
-  ],
-  "val": [
-   [
-    466,
-    590
-   ]
-  ],
-  "test": [
-   [
-    900,
-    1055
-   ]
-  ]
+ "iterations": 12000,
+ "selected_step": 3500,
+ "detection_score": 0.5,
+ "annotations_sha256": {
+  "WIN_20261205_19_22_38_Pro.mp4": "b63a54b6543fb4555175722038cb1617089011d41b1f5d4167d31406c8125d07",
+  "WIN_20261205_21_05_33_Pro.mp4": "0cec4d6dcc297fc97e6fbc90f16daa5fefad9aebe002b6f62b5a6dde1bfb2d64",
+  "WIN_20261205_21_38_14_Pro.mp4": "679532c34bbb9be09c27e6459906330a61dc8b98f8f15a425fdb6da522a50858",
+  "pau_bic_phone.webm": "d3661b5e3c902647ab9889d5ff3a37a031e74c3eac378e391c1e5a1047dcc005",
+  "pencil_spirograph.webm": "41f916a6cafc6cb593f745627aff002d6c04630440bacc301306a3f272e0fde7",
+  "peter_minuscule.webm": "c40878dd5740b9dbc561f89349a3ceff2d2feb62d97d20d7f9cb8dee62da9f03"
  },
  "parameters": 28924,
  "metrics": {
-  "train": {
-   "visible": 40,
-   "median_px": 1.8934707717399066,
-   "p90_px": 6.2094184477576295,
-   "within_15px": 39,
-   "scores_visible": [
-    0.533,
-    0.589,
-    0.681,
-    0.693,
-    0.705,
-    0.706,
-    0.741,
-    0.754,
-    0.778,
-    0.786,
-    0.795,
-    0.796,
-    0.798,
-    0.802,
-    0.803,
-    0.816,
-    0.826,
-    0.827,
-    0.834,
-    0.834,
-    0.84,
-    0.848,
-    0.854,
-    0.858,
-    0.859,
-    0.868,
-    0.872,
-    0.875,
-    0.881,
-    0.881,
-    0.887,
-    0.887,
-    0.893,
-    0.894,
-    0.9,
-    0.904,
-    0.905,
-    0.909,
-    0.912,
-    0.917
-   ],
-   "errors_by_score": [
-    5,
-    9,
-    6,
-    0,
-    7,
-    2,
-    3,
-    3,
-    2,
-    0,
-    6,
-    1,
-    2,
-    17,
-    3,
-    2,
-    4,
-    1,
-    4,
-    1,
-    1,
-    4,
-    2,
-    1,
-    1,
-    1,
-    0,
-    3,
-    2,
-    3,
-    1,
-    3,
-    4,
-    1,
-    0,
-    2,
-    1,
-    2,
-    4,
-    3
-   ],
+  "WIN_20261205_19_22_38_Pro.mp4:train": {
+   "visible": 82,
+   "hidden": 1,
    "scores_hidden": [
-    0.159
-   ]
+    0.237
+   ],
+   "median_px": 3.4171657036849954,
+   "p90_px": 9.640475041965326,
+   "within_15px": 75,
+   "found": 70,
+   "within_15px_when_found": 70,
+   "contact": {
+    "tp": 57,
+    "fn": 4,
+    "fp": 2,
+    "tn": 17
+   },
+   "usable_within_15px": 70,
+   "usable_recall": 0.8537,
+   "loss_rate": 0.1463,
+   "diagnostic_argmax_within_15px": 75
   },
-  "val": {
-   "visible": 11,
-   "median_px": 3.6898333513763966,
-   "p90_px": 10.964409471172248,
-   "within_15px": 11,
-   "scores_visible": [
-    0.42,
-    0.475,
-    0.479,
-    0.673,
-    0.853,
-    0.856,
-    0.862,
-    0.881,
-    0.885,
-    0.915,
-    0.922
-   ],
-   "errors_by_score": [
-    11,
-    3,
-    13,
-    4,
-    5,
-    2,
-    1,
-    1,
-    1,
-    4,
-    6
-   ],
-   "scores_hidden": []
+  "WIN_20261205_19_22_38_Pro.mp4:val": {
+   "visible": 26,
+   "hidden": 0,
+   "scores_hidden": [],
+   "median_px": 2.013504587726625,
+   "p90_px": 153.02932689415667,
+   "within_15px": 21,
+   "found": 20,
+   "within_15px_when_found": 19,
+   "contact": {
+    "tp": 11,
+    "fn": 7,
+    "fp": 2,
+    "tn": 6
+   },
+   "usable_within_15px": 19,
+   "usable_recall": 0.7308,
+   "loss_rate": 0.2308,
+   "diagnostic_argmax_within_15px": 21
   },
-  "test": {
-   "visible": 19,
-   "median_px": 3.9319342939051665,
-   "p90_px": 5.889052994828389,
-   "within_15px": 19,
-   "scores_visible": [
-    0.585,
-    0.636,
-    0.662,
-    0.673,
-    0.705,
-    0.708,
-    0.76,
-    0.781,
-    0.781,
-    0.803,
-    0.854,
-    0.86,
-    0.871,
-    0.874,
-    0.876,
-    0.883,
-    0.9,
-    0.917,
-    0.93
+  "WIN_20261205_19_22_38_Pro.mp4:test": {
+   "visible": 32,
+   "hidden": 0,
+   "scores_hidden": [],
+   "median_px": 3.6911989065395048,
+   "p90_px": 190.11757283080115,
+   "within_15px": 26,
+   "found": 24,
+   "within_15px_when_found": 22,
+   "contact": {
+    "tp": 20,
+    "fn": 0,
+    "fp": 5,
+    "tn": 2
+   },
+   "usable_within_15px": 22,
+   "usable_recall": 0.6875,
+   "loss_rate": 0.25,
+   "diagnostic_argmax_within_15px": 26
+  },
+  "WIN_20261205_21_05_33_Pro.mp4:test": {
+   "visible": 39,
+   "hidden": 2,
+   "scores_hidden": [
+    0.207,
+    0.211
    ],
-   "errors_by_score": [
-    8,
-    6,
-    3,
-    4,
-    4,
-    3,
-    5,
-    4,
-    2,
-    6,
-    3,
-    2,
-    2,
-    4,
-    4,
-    4,
-    1,
-    3,
-    3
+   "median_px": 3.561345939196851,
+   "p90_px": 363.8266302556528,
+   "within_15px": 33,
+   "found": 13,
+   "within_15px_when_found": 11,
+   "contact": {
+    "tp": 8,
+    "fn": 0,
+    "fp": 1,
+    "tn": 30
+   },
+   "usable_within_15px": 11,
+   "usable_recall": 0.2821,
+   "loss_rate": 0.6667,
+   "diagnostic_argmax_within_15px": 33
+  },
+  "pau_bic_phone.webm:train": {
+   "visible": 8,
+   "hidden": 3,
+   "scores_hidden": [
+    0.344,
+    0.409,
+    0.392
    ],
-   "scores_hidden": []
+   "median_px": 18.232797598625332,
+   "p90_px": 159.48477834689993,
+   "within_15px": 4,
+   "found": 3,
+   "within_15px_when_found": 2,
+   "contact": {
+    "tp": 3,
+    "fn": 1,
+    "fp": 1,
+    "tn": 3
+   },
+   "usable_within_15px": 2,
+   "usable_recall": 0.25,
+   "loss_rate": 0.625,
+   "diagnostic_argmax_within_15px": 4
+  },
+  "pencil_spirograph.webm:train": {
+   "visible": 6,
+   "hidden": 0,
+   "scores_hidden": [],
+   "median_px": 262.6565591231145,
+   "p90_px": 525.6513438958079,
+   "within_15px": 0,
+   "found": 0,
+   "within_15px_when_found": 0,
+   "contact": {
+    "tp": 3,
+    "fn": 2,
+    "fp": 0,
+    "tn": 1
+   },
+   "usable_within_15px": 0,
+   "usable_recall": 0.0,
+   "loss_rate": 1.0,
+   "diagnostic_argmax_within_15px": 0
+  },
+  "peter_minuscule.webm:train": {
+   "visible": 7,
+   "hidden": 1,
+   "scores_hidden": [
+    0.256
+   ],
+   "median_px": 476.33738729678674,
+   "p90_px": 675.223413562379,
+   "within_15px": 0,
+   "found": 1,
+   "within_15px_when_found": 0,
+   "contact": {
+    "tp": 3,
+    "fn": 4,
+    "fp": 0,
+    "tn": 0
+   },
+   "usable_within_15px": 0,
+   "usable_recall": 0.0,
+   "loss_rate": 0.8571,
+   "diagnostic_argmax_within_15px": 0
   }
- }
+ },
+ "smoke_input_shapes": {
+  "image": [
+   1,
+   3,
+   128,
+   128
+  ]
+ },
+ "clips": {
+  "WIN_20261205_19_22_38_Pro.mp4": {
+   "holdout": false,
+   "negative_frames": {
+    "train": 15,
+    "eval": 16
+   },
+   "train": {
+    "visible": 82,
+    "hidden": 1,
+    "scores_hidden": [
+     0.237
+    ],
+    "median_px": 3.4171657036849954,
+    "p90_px": 9.640475041965326,
+    "within_15px": 75,
+    "found": 70,
+    "within_15px_when_found": 70,
+    "contact": {
+     "tp": 57,
+     "fn": 4,
+     "fp": 2,
+     "tn": 17
+    },
+    "frames": [
+     {
+      "sequence": 0,
+      "visibility": "visible",
+      "score": 0.29,
+      "contact_probability": 0.1046,
+      "error_px": 426.922,
+      "x": 1313.82,
+      "y": 763.35
+     },
+     {
+      "sequence": 100,
+      "visibility": "absent",
+      "score": 0.2371,
+      "contact_probability": 0.0944,
+      "contact": "hover"
+     },
+     {
+      "sequence": 160,
+      "visibility": "visible",
+      "score": 0.416,
+      "contact_probability": 0.0005,
+      "contact": "hover",
+      "error_px": 326.819,
+      "x": 884.32,
+      "y": 300.42
+     },
+     {
+      "sequence": 168,
+      "visibility": "visible",
+      "score": 0.3274,
+      "contact_probability": 0.0246,
+      "contact": "hover",
+      "error_px": 234.319,
+      "x": 1225.83,
+      "y": 371.3
+     },
+     {
+      "sequence": 172,
+      "visibility": "visible",
+      "score": 0.2658,
+      "contact_probability": 0.0282,
+      "contact": "hover",
+      "error_px": 54.531,
+      "x": 1219.96,
+      "y": 579.02
+     },
+     {
+      "sequence": 180,
+      "visibility": "visible",
+      "score": 0.5818,
+      "contact_probability": 0.0024,
+      "contact": "hover",
+      "error_px": 2.34,
+      "x": 1211.13,
+      "y": 651.16
+     },
+     {
+      "sequence": 188,
+      "visibility": "visible",
+      "score": 0.8911,
+      "contact_probability": 0.052,
+      "contact": "hover",
+      "error_px": 2.059,
+      "x": 1219.12,
+      "y": 675.65
+     },
+     {
+      "sequence": 190,
+      "visibility": "visible",
+      "score": 0.8036,
+      "contact_probability": 0.7802,
+      "contact": "hover",
+      "error_px": 4.12,
+      "x": 1212.97,
+      "y": 660.86
+     },
+     {
+      "sequence": 196,
+      "visibility": "visible",
+      "score": 0.7842,
+      "contact_probability": 0.0553,
+      "contact": "hover",
+      "error_px": 3.451,
+      "x": 1219.16,
+      "y": 652.05
+     },
+     {
+      "sequence": 204,
+      "visibility": "visible",
+      "score": 0.9173,
+      "contact_probability": 0.023,
+      "contact": "hover",
+      "error_px": 2.317,
+      "x": 1210.72,
+      "y": 675.61
+     },
+     {
+      "sequence": 212,
+      "visibility": "visible",
+      "score": 0.8528,
+      "contact_probability": 0.9732,
+      "contact": "touch",
+      "error_px": 4.284,
+      "x": 1204.97,
+      "y": 669.54
+     },
+     {
+      "sequence": 220,
+      "visibility": "visible",
+      "score": 0.7935,
+      "contact_probability": 0.1472,
+      "contact": "touch",
+      "error_px": 4.577,
+      "x": 1211.07,
+      "y": 660.64
+     },
+     {
+      "sequence": 228,
+      "visibility": "visible",
+      "score": 0.6806,
+      "contact_probability": 0.9869,
+      "contact": "touch",
+      "error_px": 1.243,
+      "x": 1204.93,
+      "y": 645.4
+     },
+     {
+      "sequence": 232,
+      "visibility": "visible",
+      "score": 0.7977,
+      "contact_probability": 0.9764,
+      "contact": "touch",
+      "error_px": 2.279,
+      "x": 1204.48,
+      "y": 653.65
+     },
+     {
+      "sequence": 235,
+      "visibility": "visible",
+      "score": 0.7278,
+      "contact_probability": 0.8779,
+      "contact": "touch",
+      "error_px": 0.52,
+      "x": 1203.61,
+      "y": 651.11
+     },
+     {
+      "sequence": 236,
+      "visibility": "visible",
+      "score": 0.597,
+      "contact_probability": 0.9898,
+      "contact": "touch",
+      "error_px": 6.951,
+      "x": 1212.67,
+      "y": 644.86
+     },
+     {
+      "sequence": 240,
+      "visibility": "visible",
+      "score": 0.806,
+      "contact_probability": 0.9108,
+      "contact": "touch",
+      "error_px": 5.88,
+      "x": 1173.13,
+      "y": 637.77
+     },
+     {
+      "sequence": 244,
+      "visibility": "visible",
+      "score": 0.8494,
+      "contact_probability": 0.4539,
+      "contact": "touch",
+      "error_px": 6.621,
+      "x": 1202.08,
+      "y": 675.54
+     },
+     {
+      "sequence": 248,
+      "visibility": "visible",
+      "score": 0.8947,
+      "contact_probability": 0.7289,
+      "contact": "touch",
+      "error_px": 6.117,
+      "x": 1194.52,
+      "y": 668.44
+     },
+     {
+      "sequence": 252,
+      "visibility": "visible",
+      "score": 0.9115,
+      "contact_probability": 0.9862,
+      "contact": "touch",
+      "error_px": 1.417,
+      "x": 1195.25,
+      "y": 670.13
+     },
+     {
+      "sequence": 256,
+      "visibility": "visible",
+      "score": 0.7233,
+      "contact_probability": 0.9966,
+      "contact": "touch",
+      "error_px": 5.933,
+      "x": 1180.38,
+      "y": 661.04
+     },
+     {
+      "sequence": 264,
+      "visibility": "visible",
+      "score": 0.8168,
+      "contact_probability": 0.9907,
+      "contact": "touch",
+      "error_px": 1.972,
+      "x": 1186.53,
+      "y": 660.22
+     },
+     {
+      "sequence": 268,
+      "visibility": "visible",
+      "score": 0.7187,
+      "contact_probability": 0.9951,
+      "contact": "touch",
+      "error_px": 1.102,
+      "x": 1186.93,
+      "y": 660.37
+     },
+     {
+      "sequence": 272,
+      "visibility": "visible",
+      "score": 0.8548,
+      "contact_probability": 0.5877,
+      "contact": "touch",
+      "error_px": 2.134,
+      "x": 1170.62,
+      "y": 660.17
+     },
+     {
+      "sequence": 276,
+      "visibility": "visible",
+      "score": 0.8948,
+      "contact_probability": 0.9443,
+      "contact": "touch",
+      "error_px": 4.902,
+      "x": 1156.7,
+      "y": 674.57
+     },
+     {
+      "sequence": 280,
+      "visibility": "visible",
+      "score": 0.9212,
+      "contact_probability": 0.7521,
+      "contact": "touch",
+      "error_px": 0.697,
+      "x": 1162.89,
+      "y": 674.94
+     },
+     {
+      "sequence": 284,
+      "visibility": "visible",
+      "score": 0.9007,
+      "contact_probability": 0.7104,
+      "contact": "touch",
+      "error_px": 0.423,
+      "x": 1162.87,
+      "y": 674.66
+     },
+     {
+      "sequence": 288,
+      "visibility": "visible",
+      "score": 0.849,
+      "contact_probability": 0.9189,
+      "contact": "touch",
+      "error_px": 1.616,
+      "x": 1169.79,
+      "y": 661.1
+     },
+     {
+      "sequence": 292,
+      "visibility": "visible",
+      "score": 0.8355,
+      "contact_probability": 0.9901,
+      "contact": "touch",
+      "error_px": 1.992,
+      "x": 1164.72,
+      "y": 659.53
+     },
+     {
+      "sequence": 296,
+      "visibility": "visible",
+      "score": 0.9084,
+      "contact_probability": 0.9652,
+      "contact": "touch",
+      "error_px": 1.708,
+      "x": 1163.39,
+      "y": 659.8
+     },
+     {
+      "sequence": 300,
+      "visibility": "visible",
+      "score": 0.6246,
+      "contact_probability": 0.9885,
+      "contact": "touch",
+      "error_px": 11.38,
+      "x": 1155.44,
+      "y": 645.16
+     },
+     {
+      "sequence": 304,
+      "visibility": "visible",
+      "score": 0.601,
+      "contact_probability": 0.9935,
+      "contact": "touch",
+      "error_px": 1.66,
+      "x": 1164.4,
+      "y": 650.26
+     },
+     {
+      "sequence": 312,
+      "visibility": "visible",
+      "score": 0.8981,
+      "contact_probability": 0.9755,
+      "contact": "touch",
+      "error_px": 0.863,
+      "x": 1140.72,
+      "y": 667.57
+     },
+     {
+      "sequence": 316,
+      "visibility": "visible",
+      "score": 0.7926,
+      "contact_probability": 0.9963,
+      "contact": "touch",
+      "error_px": 1.001,
+      "x": 1147.63,
+      "y": 668.12
+     },
+     {
+      "sequence": 320,
+      "visibility": "visible",
+      "score": 0.85,
+      "contact_probability": 0.9852,
+      "contact": "touch",
+      "error_px": 6.215,
+      "x": 1147.78,
+      "y": 660.35
+     },
+     {
+      "sequence": 324,
+      "visibility": "visible",
+      "score": 0.5319,
+      "contact_probability": 0.8776,
+      "contact": "touch",
+      "error_px": 1.235,
+      "x": 1141.0,
+      "y": 668.1
+     },
+     {
+      "sequence": 325,
+      "visibility": "visible",
+      "score": 0.8389,
+      "contact_probability": 0.7439,
+      "contact": "touch",
+      "error_px": 0.568,
+      "x": 1146.16,
+      "y": 677.74
+     },
+     {
+      "sequence": 328,
+      "visibility": "visible",
+      "score": 0.8477,
+      "contact_probability": 0.9319,
+      "contact": "touch",
+      "error_px": 1.939,
+      "x": 1147.86,
+      "y": 686.02
+     },
+     {
+      "sequence": 332,
+      "visibility": "visible",
+      "score": 0.8347,
+      "contact_probability": 0.7911,
+      "contact": "touch",
+      "error_px": 1.884,
+      "x": 1124.47,
+      "y": 668.76
+     },
+     {
+      "sequence": 336,
+      "visibility": "visible",
+      "score": 0.9223,
+      "contact_probability": 0.9829,
+      "contact": "touch",
+      "error_px": 1.735,
+      "x": 1115.1,
+      "y": 674.53
+     },
+     {
+      "sequence": 340,
+      "visibility": "visible",
+      "score": 0.9204,
+      "contact_probability": 0.9808,
+      "contact": "touch",
+      "error_px": 1.249,
+      "x": 1131.95,
+      "y": 674.59
+     },
+     {
+      "sequence": 344,
+      "visibility": "visible",
+      "score": 0.6908,
+      "contact_probability": 0.9986,
+      "contact": "touch",
+      "error_px": 7.596,
+      "x": 1139.23,
+      "y": 653.76
+     },
+     {
+      "sequence": 348,
+      "visibility": "visible",
+      "score": 0.6004,
+      "contact_probability": 0.9994,
+      "contact": "touch",
+      "error_px": 6.607,
+      "x": 1132.03,
+      "y": 643.9
+     },
+     {
+      "sequence": 352,
+      "visibility": "visible",
+      "score": 0.5986,
+      "contact_probability": 0.9972,
+      "contact": "touch",
+      "error_px": 4.716,
+      "x": 1131.1,
+      "y": 644.68
+     },
+     {
+      "sequence": 360,
+      "visibility": "visible",
+      "score": 0.8755,
+      "contact_probability": 0.983,
+      "contact": "touch",
+      "error_px": 2.579,
+      "x": 1099.42,
+      "y": 667.47
+     },
+     {
+      "sequence": 364,
+      "visibility": "visible",
+      "score": 0.8349,
+      "contact_probability": 0.9852,
+      "contact": "touch",
+      "error_px": 1.352,
+      "x": 1100.23,
+      "y": 666.36
+     },
+     {
+      "sequence": 368,
+      "visibility": "visible",
+      "score": 0.695,
+      "contact_probability": 0.9523,
+      "contact": "touch",
+      "error_px": 9.669,
+      "x": 1106.36,
+      "y": 661.34
+     },
+     {
+      "sequence": 370,
+      "visibility": "visible",
+      "score": 0.929,
+      "contact_probability": 0.9829,
+      "contact": "touch",
+      "error_px": 6.265,
+      "x": 1099.71,
+      "y": 674.35
+     },
+     {
+      "sequence": 372,
+      "visibility": "visible",
+      "score": 0.7832,
+      "contact_probability": 0.9443,
+      "contact": "touch",
+      "error_px": 7.101,
+      "x": 1091.61,
+      "y": 676.51
+     },
+     {
+      "sequence": 376,
+      "visibility": "visible",
+      "score": 0.8093,
+      "contact_probability": 0.9448,
+      "contact": "touch",
+      "error_px": 0.547,
+      "x": 1090.68,
+      "y": 677.16
+     },
+     {
+      "sequence": 380,
+      "visibility": "visible",
+      "score": 0.7503,
+      "contact_probability": 0.9546,
+      "contact": "touch",
+      "error_px": 7.725,
+      "x": 1082.97,
+      "y": 676.59
+     },
+     {
+      "sequence": 384,
+      "visibility": "visible",
+      "score": 0.4246,
+      "contact_probability": 0.9959,
+      "contact": "touch",
+      "error_px": 21.914,
+      "x": 1101.45,
+      "y": 676.33
+     },
+     {
+      "sequence": 388,
+      "visibility": "visible",
+      "score": 0.7331,
+      "contact_probability": 0.9977,
+      "contact": "touch",
+      "error_px": 4.267,
+      "x": 1090.89,
+      "y": 659.63
+     },
+     {
+      "sequence": 392,
+      "visibility": "visible",
+      "score": 0.7703,
+      "contact_probability": 0.9925,
+      "contact": "touch",
+      "error_px": 2.783,
+      "x": 1099.88,
+      "y": 659.71
+     },
+     {
+      "sequence": 396,
+      "visibility": "visible",
+      "score": 0.8171,
+      "contact_probability": 0.9481,
+      "contact": "touch",
+      "error_px": 0.456,
+      "x": 1074.66,
+      "y": 674.4
+     },
+     {
+      "sequence": 400,
+      "visibility": "visible",
+      "score": 0.6467,
+      "contact_probability": 0.9934,
+      "contact": "touch",
+      "error_px": 3.057,
+      "x": 1075.71,
+      "y": 659.97
+     },
+     {
+      "sequence": 404,
+      "visibility": "visible",
+      "score": 0.5422,
+      "contact_probability": 0.9913,
+      "contact": "touch",
+      "error_px": 1.67,
+      "x": 1075.28,
+      "y": 651.01
+     },
+     {
+      "sequence": 408,
+      "visibility": "visible",
+      "score": 0.8467,
+      "contact_probability": 0.9984,
+      "contact": "touch",
+      "error_px": 1.277,
+      "x": 1067.42,
+      "y": 651.16
+     },
+     {
+      "sequence": 412,
+      "visibility": "visible",
+      "score": 0.8098,
+      "contact_probability": 0.9619,
+      "contact": "touch",
+      "error_px": 3.545,
+      "x": 1044.1,
+      "y": 658.52
+     },
+     {
+      "sequence": 415,
+      "visibility": "visible",
+      "score": 0.823,
+      "contact_probability": 0.9551,
+      "contact": "touch",
+      "error_px": 5.213,
+      "x": 1044.39,
+      "y": 669.19
+     },
+     {
+      "sequence": 416,
+      "visibility": "visible",
+      "score": 0.9094,
+      "contact_probability": 0.9792,
+      "contact": "touch",
+      "error_px": 3.383,
+      "x": 1050.7,
+      "y": 676.34
+     },
+     {
+      "sequence": 420,
+      "visibility": "visible",
+      "score": 0.9121,
+      "contact_probability": 0.9742,
+      "contact": "touch",
+      "error_px": 4.252,
+      "x": 1051.17,
+      "y": 674.82
+     },
+     {
+      "sequence": 424,
+      "visibility": "visible",
+      "score": 0.7039,
+      "contact_probability": 0.9751,
+      "contact": "touch",
+      "error_px": 1.252,
+      "x": 1050.65,
+      "y": 651.61
+     },
+     {
+      "sequence": 428,
+      "visibility": "visible",
+      "score": 0.4724,
+      "contact_probability": 0.9908,
+      "contact": "touch",
+      "error_px": 6.64,
+      "x": 1044.66,
+      "y": 650.77
+     },
+     {
+      "sequence": 432,
+      "visibility": "visible",
+      "score": 0.8573,
+      "contact_probability": 0.8626,
+      "contact": "touch",
+      "error_px": 2.439,
+      "x": 1018.48,
+      "y": 669.12
+     },
+     {
+      "sequence": 436,
+      "visibility": "visible",
+      "score": 0.8225,
+      "contact_probability": 0.8528,
+      "contact": "touch",
+      "error_px": 4.008,
+      "x": 1026.68,
+      "y": 675.95
+     },
+     {
+      "sequence": 440,
+      "visibility": "visible",
+      "score": 0.7718,
+      "contact_probability": 0.8208,
+      "contact": "touch",
+      "error_px": 8.496,
+      "x": 1010.79,
+      "y": 666.62
+     },
+     {
+      "sequence": 444,
+      "visibility": "visible",
+      "score": 0.6149,
+      "contact_probability": 0.9739,
+      "contact": "touch",
+      "error_px": 0.627,
+      "x": 1019.02,
+      "y": 658.65
+     },
+     {
+      "sequence": 448,
+      "visibility": "visible",
+      "score": 0.7494,
+      "contact_probability": 0.8263,
+      "contact": "touch",
+      "error_px": 2.999,
+      "x": 1011.64,
+      "y": 673.84
+     },
+     {
+      "sequence": 456,
+      "visibility": "visible",
+      "score": 0.4498,
+      "contact_probability": 0.0016,
+      "contact": "touch",
+      "error_px": 239.345,
+      "x": 652.67,
+      "y": 643.2
+     },
+     {
+      "sequence": 464,
+      "visibility": "visible",
+      "score": 0.7038,
+      "contact_probability": 0.4699,
+      "contact": "touch",
+      "error_px": 2.104,
+      "x": 946.99,
+      "y": 659.76
+     },
+     {
+      "sequence": 672,
+      "visibility": "visible",
+      "score": 0.489,
+      "contact_probability": 0.0004,
+      "contact": "hover",
+      "error_px": 6.226,
+      "x": 1124.79,
+      "y": 661.26
+     },
+     {
+      "sequence": 680,
+      "visibility": "visible",
+      "score": 0.8928,
+      "contact_probability": 0.0,
+      "contact": "hover",
+      "error_px": 6.392,
+      "x": 1107.39,
+      "y": 732.89
+     },
+     {
+      "sequence": 685,
+      "visibility": "visible",
+      "score": 0.4838,
+      "contact_probability": 0.0015,
+      "contact": "hover",
+      "error_px": 7.237,
+      "x": 1036.8,
+      "y": 757.08
+     },
+     {
+      "sequence": 688,
+      "visibility": "visible",
+      "score": 0.479,
+      "contact_probability": 0.0004,
+      "contact": "hover",
+      "error_px": 9.381,
+      "x": 932.39,
+      "y": 764.22
+     },
+     {
+      "sequence": 696,
+      "visibility": "visible",
+      "score": 0.6564,
+      "contact_probability": 0.0,
+      "contact": "hover",
+      "error_px": 5.296,
+      "x": 846.13,
+      "y": 763.14
+     },
+     {
+      "sequence": 704,
+      "visibility": "visible",
+      "score": 0.5799,
+      "contact_probability": 0.0001,
+      "contact": "hover",
+      "error_px": 4.027,
+      "x": 847.05,
+      "y": 764.39
+     },
+     {
+      "sequence": 712,
+      "visibility": "visible",
+      "score": 0.6788,
+      "contact_probability": 0.0002,
+      "contact": "hover",
+      "error_px": 5.668,
+      "x": 844.96,
+      "y": 770.25
+     },
+     {
+      "sequence": 720,
+      "visibility": "visible",
+      "score": 0.751,
+      "contact_probability": 0.0001,
+      "contact": "hover",
+      "error_px": 4.936,
+      "x": 837.54,
+      "y": 769.84
+     },
+     {
+      "sequence": 728,
+      "visibility": "visible",
+      "score": 0.6258,
+      "contact_probability": 0.0,
+      "contact": "hover",
+      "error_px": 0.389,
+      "x": 838.48,
+      "y": 764.59
+     },
+     {
+      "sequence": 730,
+      "visibility": "visible",
+      "score": 0.7628,
+      "contact_probability": 0.0,
+      "contact": "hover",
+      "error_px": 1.383,
+      "x": 838.35,
+      "y": 763.66
+     },
+     {
+      "sequence": 736,
+      "visibility": "visible",
+      "score": 0.2486,
+      "contact_probability": 0.9952,
+      "contact": "hover",
+      "error_px": 81.812,
+      "x": 980.57,
+      "y": 724.56
+     },
+     {
+      "sequence": 760,
+      "visibility": "visible",
+      "score": 0.3853,
+      "contact_probability": 0.0005,
+      "error_px": 2.343,
+      "x": 866.71,
+      "y": 300.83
+     }
+    ],
+    "usable_within_15px": 70,
+    "usable_recall": 0.8537,
+    "loss_rate": 0.1463,
+    "diagnostic_argmax_within_15px": 75
+   },
+   "val": {
+    "visible": 26,
+    "hidden": 0,
+    "scores_hidden": [],
+    "median_px": 2.013504587726625,
+    "p90_px": 153.02932689415667,
+    "within_15px": 21,
+    "found": 20,
+    "within_15px_when_found": 19,
+    "contact": {
+     "tp": 11,
+     "fn": 7,
+     "fp": 2,
+     "tn": 6
+    },
+    "frames": [
+     {
+      "sequence": 472,
+      "visibility": "visible",
+      "score": 0.7494,
+      "contact_probability": 0.9885,
+      "contact": "touch",
+      "error_px": 1.217,
+      "x": 972.1,
+      "y": 674.32
+     },
+     {
+      "sequence": 478,
+      "visibility": "visible",
+      "score": 0.5511,
+      "contact_probability": 0.9952,
+      "contact": "touch",
+      "error_px": 7.304,
+      "x": 971.77,
+      "y": 661.24
+     },
+     {
+      "sequence": 480,
+      "visibility": "visible",
+      "score": 0.8221,
+      "contact_probability": 0.9327,
+      "contact": "touch",
+      "error_px": 1.331,
+      "x": 979.39,
+      "y": 677.13
+     },
+     {
+      "sequence": 486,
+      "visibility": "visible",
+      "score": 0.8393,
+      "contact_probability": 0.9925,
+      "contact": "touch",
+      "error_px": 1.795,
+      "x": 956.02,
+      "y": 658.44
+     },
+     {
+      "sequence": 488,
+      "visibility": "visible",
+      "score": 0.7079,
+      "contact_probability": 0.9983,
+      "contact": "touch",
+      "error_px": 3.355,
+      "x": 962.68,
+      "y": 666.25
+     },
+     {
+      "sequence": 494,
+      "visibility": "visible",
+      "score": 0.8334,
+      "contact_probability": 0.299,
+      "contact": "touch",
+      "error_px": 2.232,
+      "x": 931.48,
+      "y": 674.94
+     },
+     {
+      "sequence": 496,
+      "visibility": "visible",
+      "score": 0.7726,
+      "contact_probability": 0.2982,
+      "contact": "touch",
+      "error_px": 1.103,
+      "x": 941.28,
+      "y": 682.69
+     },
+     {
+      "sequence": 502,
+      "visibility": "visible",
+      "score": 0.7165,
+      "contact_probability": 0.4655,
+      "contact": "touch",
+      "error_px": 0.977,
+      "x": 923.16,
+      "y": 677.46
+     },
+     {
+      "sequence": 504,
+      "visibility": "visible",
+      "score": 0.7053,
+      "contact_probability": 0.1825,
+      "contact": "touch",
+      "error_px": 0.755,
+      "x": 931.37,
+      "y": 685.85
+     },
+     {
+      "sequence": 505,
+      "visibility": "visible",
+      "score": 0.6779,
+      "contact_probability": 0.492,
+      "contact": "touch",
+      "error_px": 0.502,
+      "x": 931.68,
+      "y": 685.42
+     },
+     {
+      "sequence": 510,
+      "visibility": "visible",
+      "score": 0.6665,
+      "contact_probability": 0.5406,
+      "contact": "touch",
+      "error_px": 1.254,
+      "x": 930.29,
+      "y": 661.05
+     },
+     {
+      "sequence": 512,
+      "visibility": "visible",
+      "score": 0.5761,
+      "contact_probability": 0.9639,
+      "contact": "touch",
+      "error_px": 3.266,
+      "x": 915.26,
+      "y": 650.87
+     },
+     {
+      "sequence": 518,
+      "visibility": "visible",
+      "score": 0.5928,
+      "contact_probability": 0.7228,
+      "contact": "touch",
+      "error_px": 2.767,
+      "x": 931.19,
+      "y": 650.65
+     },
+     {
+      "sequence": 520,
+      "visibility": "visible",
+      "score": 0.6126,
+      "contact_probability": 0.8876,
+      "contact": "touch",
+      "error_px": 2.983,
+      "x": 922.93,
+      "y": 660.72
+     },
+     {
+      "sequence": 528,
+      "visibility": "visible",
+      "score": 0.2365,
+      "contact_probability": 0.1062,
+      "contact": "hover",
+      "error_px": 558.95,
+      "x": 1275.59,
+      "y": 697.36
+     },
+     {
+      "sequence": 536,
+      "visibility": "visible",
+      "score": 0.3122,
+      "contact_probability": 0.1053,
+      "contact": "hover",
+      "error_px": 97.835,
+      "x": 836.06,
+      "y": 484.3
+     },
+     {
+      "sequence": 544,
+      "visibility": "visible",
+      "score": 0.254,
+      "contact_probability": 0.5208,
+      "contact": "hover",
+      "error_px": 391.331,
+      "x": 1228.35,
+      "y": 316.25
+     },
+     {
+      "sequence": 550,
+      "visibility": "visible",
+      "score": 0.7439,
+      "contact_probability": 0.635,
+      "contact": "hover",
+      "error_px": 0.261,
+      "x": 932.02,
+      "y": 653.36
+     },
+     {
+      "sequence": 552,
+      "visibility": "visible",
+      "score": 0.7483,
+      "contact_probability": 0.4184,
+      "contact": "hover",
+      "error_px": 1.642,
+      "x": 939.44,
+      "y": 667.82
+     },
+     {
+      "sequence": 558,
+      "visibility": "visible",
+      "score": 0.6268,
+      "contact_probability": 0.1772,
+      "contact": "hover",
+      "error_px": 0.999,
+      "x": 940.45,
+      "y": 658.81
+     },
+     {
+      "sequence": 560,
+      "visibility": "visible",
+      "score": 0.7928,
+      "contact_probability": 0.2736,
+      "contact": "hover",
+      "error_px": 0.932,
+      "x": 939.67,
+      "y": 684.75
+     },
+     {
+      "sequence": 566,
+      "visibility": "visible",
+      "score": 0.6328,
+      "contact_probability": 0.3673,
+      "contact": "hover",
+      "error_px": 16.095,
+      "x": 939.54,
+      "y": 683.9
+     },
+     {
+      "sequence": 568,
+      "visibility": "visible",
+      "score": 0.6592,
+      "contact_probability": 0.0919,
+      "contact": "touch",
+      "error_px": 5.873,
+      "x": 940.27,
+      "y": 668.06
+     },
+     {
+      "sequence": 574,
+      "visibility": "visible",
+      "score": 0.301,
+      "contact_probability": 0.6991,
+      "contact": "touch",
+      "error_px": 3.696,
+      "x": 940.44,
+      "y": 658.5
+     },
+     {
+      "sequence": 576,
+      "visibility": "visible",
+      "score": 0.3677,
+      "contact_probability": 0.0152,
+      "contact": "touch",
+      "error_px": 208.224,
+      "x": 731.23,
+      "y": 734.51
+     },
+     {
+      "sequence": 584,
+      "visibility": "visible",
+      "score": 0.4478,
+      "contact_probability": 0.9773,
+      "contact": "touch",
+      "error_px": 1.327,
+      "x": 940.37,
+      "y": 684.75
+     }
+    ],
+    "usable_within_15px": 19,
+    "usable_recall": 0.7308,
+    "loss_rate": 0.2308,
+    "diagnostic_argmax_within_15px": 21
+   },
+   "test": {
+    "visible": 32,
+    "hidden": 0,
+    "scores_hidden": [],
+    "median_px": 3.6911989065395048,
+    "p90_px": 190.11757283080115,
+    "within_15px": 26,
+    "found": 24,
+    "within_15px_when_found": 22,
+    "contact": {
+     "tp": 20,
+     "fn": 0,
+     "fp": 5,
+     "tn": 2
+    },
+    "frames": [
+     {
+      "sequence": 912,
+      "visibility": "visible",
+      "score": 0.45,
+      "contact_probability": 0.0443,
+      "contact": "hover",
+      "error_px": 236.713,
+      "x": 997.38,
+      "y": 676.31
+     },
+     {
+      "sequence": 920,
+      "visibility": "visible",
+      "score": 0.5197,
+      "contact_probability": 0.0058,
+      "contact": "hover",
+      "error_px": 2.348,
+      "x": 1196.36,
+      "y": 570.56
+     },
+     {
+      "sequence": 928,
+      "visibility": "visible",
+      "score": 0.7497,
+      "contact_probability": 0.717,
+      "contact": "hover",
+      "error_px": 1.15,
+      "x": 1194.74,
+      "y": 603.66
+     },
+     {
+      "sequence": 932,
+      "visibility": "visible",
+      "score": 0.5987,
+      "contact_probability": 0.8761,
+      "contact": "touch",
+      "error_px": 1.051,
+      "x": 1194.75,
+      "y": 596.87
+     },
+     {
+      "sequence": 936,
+      "visibility": "visible",
+      "score": 0.5155,
+      "contact_probability": 0.9976,
+      "contact": "touch",
+      "error_px": 728.944,
+      "x": 1196.07,
+      "y": 604.87
+     },
+     {
+      "sequence": 938,
+      "visibility": "visible",
+      "score": 0.4452,
+      "contact_probability": 0.993,
+      "contact": "touch",
+      "error_px": 8.7,
+      "x": 1189.88,
+      "y": 580.14
+     },
+     {
+      "sequence": 944,
+      "visibility": "visible",
+      "score": 0.5643,
+      "contact_probability": 0.997,
+      "contact": "touch",
+      "error_px": 6.57,
+      "x": 1179.85,
+      "y": 573.01
+     },
+     {
+      "sequence": 950,
+      "visibility": "visible",
+      "score": 0.7387,
+      "contact_probability": 0.9914,
+      "contact": "touch",
+      "error_px": 0.994,
+      "x": 1180.35,
+      "y": 587.22
+     },
+     {
+      "sequence": 952,
+      "visibility": "visible",
+      "score": 0.8404,
+      "contact_probability": 0.9991,
+      "contact": "touch",
+      "error_px": 1.912,
+      "x": 1195.79,
+      "y": 604.36
+     },
+     {
+      "sequence": 955,
+      "visibility": "visible",
+      "score": 0.7647,
+      "contact_probability": 0.9982,
+      "contact": "touch",
+      "error_px": 2.047,
+      "x": 1163.55,
+      "y": 604.26
+     },
+     {
+      "sequence": 956,
+      "visibility": "visible",
+      "score": 0.7941,
+      "contact_probability": 0.9988,
+      "contact": "touch",
+      "error_px": 1.323,
+      "x": 1179.66,
+      "y": 604.5
+     },
+     {
+      "sequence": 960,
+      "visibility": "visible",
+      "score": 0.4515,
+      "contact_probability": 0.9993,
+      "error_px": 2.68,
+      "x": 1148.58,
+      "y": 587.71
+     },
+     {
+      "sequence": 962,
+      "visibility": "visible",
+      "score": 0.7439,
+      "contact_probability": 0.9909,
+      "contact": "touch",
+      "error_px": 4.145,
+      "x": 1148.01,
+      "y": 594.37
+     },
+     {
+      "sequence": 968,
+      "visibility": "visible",
+      "score": 0.5749,
+      "contact_probability": 0.9991,
+      "contact": "touch",
+      "error_px": 3.232,
+      "x": 1164.05,
+      "y": 572.02
+     },
+     {
+      "sequence": 970,
+      "visibility": "visible",
+      "score": 0.788,
+      "contact_probability": 0.9999,
+      "contact": "touch",
+      "error_px": 0.161,
+      "x": 1164.74,
+      "y": 571.79
+     },
+     {
+      "sequence": 974,
+      "visibility": "visible",
+      "score": 0.6519,
+      "contact_probability": 0.9988,
+      "contact": "touch",
+      "error_px": 3.631,
+      "x": 1188.05,
+      "y": 563.48
+     },
+     {
+      "sequence": 992,
+      "visibility": "visible",
+      "score": 0.4126,
+      "contact_probability": 0.0241,
+      "error_px": 162.504,
+      "x": 1051.02,
+      "y": 676.5
+     },
+     {
+      "sequence": 998,
+      "visibility": "visible",
+      "score": 0.3791,
+      "contact_probability": 0.0385,
+      "error_px": 221.382,
+      "x": 955.08,
+      "y": 435.77
+     },
+     {
+      "sequence": 1000,
+      "visibility": "visible",
+      "score": 0.3966,
+      "contact_probability": 0.9975,
+      "contact": "hover",
+      "error_px": 10.082,
+      "x": 1155.27,
+      "y": 572.04
+     },
+     {
+      "sequence": 1002,
+      "visibility": "visible",
+      "score": 0.622,
+      "contact_probability": 0.9994,
+      "contact": "hover",
+      "error_px": 0.869,
+      "x": 1084.93,
+      "y": 572.41
+     },
+     {
+      "sequence": 1010,
+      "visibility": "visible",
+      "score": 0.6962,
+      "contact_probability": 0.9662,
+      "contact": "hover",
+      "error_px": 3.059,
+      "x": 1130.85,
+      "y": 572.54
+     },
+     {
+      "sequence": 1016,
+      "visibility": "visible",
+      "score": 0.7952,
+      "contact_probability": 0.9986,
+      "error_px": 4.743,
+      "x": 1116.15,
+      "y": 604.71
+     },
+     {
+      "sequence": 1018,
+      "visibility": "visible",
+      "score": 0.7295,
+      "contact_probability": 0.9987,
+      "contact": "touch",
+      "error_px": 6.205,
+      "x": 1123.48,
+      "y": 589.14
+     },
+     {
+      "sequence": 1022,
+      "visibility": "visible",
+      "score": 0.5682,
+      "contact_probability": 0.9463,
+      "contact": "touch",
+      "error_px": 7.521,
+      "x": 1122.59,
+      "y": 573.41
+     },
+     {
+      "sequence": 1026,
+      "visibility": "visible",
+      "score": 0.7444,
+      "contact_probability": 0.9967,
+      "contact": "touch",
+      "error_px": 6.159,
+      "x": 1123.04,
+      "y": 611.04
+     },
+     {
+      "sequence": 1028,
+      "visibility": "visible",
+      "score": 0.8503,
+      "contact_probability": 0.9982,
+      "contact": "touch",
+      "error_px": 2.446,
+      "x": 1099.05,
+      "y": 603.01
+     },
+     {
+      "sequence": 1034,
+      "visibility": "visible",
+      "score": 0.7488,
+      "contact_probability": 0.9986,
+      "contact": "touch",
+      "error_px": 3.752,
+      "x": 1083.34,
+      "y": 603.34
+     },
+     {
+      "sequence": 1040,
+      "visibility": "visible",
+      "score": 0.7224,
+      "contact_probability": 0.9983,
+      "contact": "touch",
+      "error_px": 3.013,
+      "x": 1083.83,
+      "y": 570.94
+     },
+     {
+      "sequence": 1042,
+      "visibility": "visible",
+      "score": 0.5703,
+      "contact_probability": 0.9994,
+      "contact": "touch",
+      "error_px": 1.415,
+      "x": 1108.5,
+      "y": 573.62
+     },
+     {
+      "sequence": 1045,
+      "visibility": "visible",
+      "score": 0.4059,
+      "contact_probability": 0.8168,
+      "contact": "touch",
+      "error_px": 7.152,
+      "x": 1100.52,
+      "y": 555.29
+     },
+     {
+      "sequence": 1046,
+      "visibility": "visible",
+      "score": 0.4559,
+      "contact_probability": 0.0323,
+      "error_px": 193.186,
+      "x": 957.31,
+      "y": 683.39
+     },
+     {
+      "sequence": 1050,
+      "visibility": "visible",
+      "score": 0.5264,
+      "contact_probability": 0.9874,
+      "contact": "hover",
+      "error_px": 57.888,
+      "x": 1051.85,
+      "y": 676.97
+     }
+    ],
+    "usable_within_15px": 22,
+    "usable_recall": 0.6875,
+    "loss_rate": 0.25,
+    "diagnostic_argmax_within_15px": 26
+   },
+   "false_alarms": {
+    "frames": 16,
+    "max_score": 0.392,
+    "above_threshold": 0
+   },
+   "exposure_probe": {
+    "gain_0.2": {
+     "visible": 32,
+     "hidden": 0,
+     "scores_hidden": [],
+     "median_px": 176.82331061805735,
+     "p90_px": 354.9026150023775,
+     "within_15px": 7,
+     "found": 0,
+     "within_15px_when_found": 0
+    },
+    "gain_0.5": {
+     "visible": 32,
+     "hidden": 0,
+     "scores_hidden": [],
+     "median_px": 6.591692923752113,
+     "p90_px": 181.45899612236843,
+     "within_15px": 21,
+     "found": 13,
+     "within_15px_when_found": 12
+    },
+    "gain_1": {
+     "visible": 32,
+     "hidden": 0,
+     "scores_hidden": [],
+     "median_px": 3.6911989065395048,
+     "p90_px": 190.11757283080115,
+     "within_15px": 26,
+     "found": 21,
+     "within_15px_when_found": 21
+    },
+    "gain_1.4": {
+     "visible": 32,
+     "hidden": 0,
+     "scores_hidden": [],
+     "median_px": 65.82901166337251,
+     "p90_px": 272.5413135538707,
+     "within_15px": 15,
+     "found": 9,
+     "within_15px_when_found": 9
+    }
+   },
+   "synthetic_probe": {
+    "augmented": {
+     "samples": 48,
+     "within_15px": 40,
+     "median_px": 3.4184362084180733,
+     "found": 21
+    },
+    "gain_0.2": {
+     "samples": 48,
+     "within_15px": 40,
+     "median_px": 5.106287470836565,
+     "found": 25
+    },
+    "gain_0.5": {
+     "samples": 48,
+     "within_15px": 43,
+     "median_px": 2.787755403062865,
+     "found": 31
+    },
+    "gain_1.0": {
+     "samples": 48,
+     "within_15px": 43,
+     "median_px": 2.948500723681306,
+     "found": 28
+    },
+    "gain_1.4": {
+     "samples": 48,
+     "within_15px": 42,
+     "median_px": 3.024824727672234,
+     "found": 27
+    }
+   }
+  },
+  "WIN_20261205_21_05_33_Pro.mp4": {
+   "holdout": true,
+   "negative_frames": {
+    "train": 0,
+    "eval": 0
+   },
+   "test": {
+    "visible": 39,
+    "hidden": 2,
+    "scores_hidden": [
+     0.207,
+     0.211
+    ],
+    "median_px": 3.561345939196851,
+    "p90_px": 363.8266302556528,
+    "within_15px": 33,
+    "found": 13,
+    "within_15px_when_found": 11,
+    "contact": {
+     "tp": 8,
+     "fn": 0,
+     "fp": 1,
+     "tn": 30
+    },
+    "frames": [
+     {
+      "sequence": 50,
+      "visibility": "absent",
+      "score": 0.2069,
+      "contact_probability": 0.0132,
+      "contact": "hover"
+     },
+     {
+      "sequence": 250,
+      "visibility": "absent",
+      "score": 0.2106,
+      "contact_probability": 0.9902,
+      "contact": "hover"
+     },
+     {
+      "sequence": 360,
+      "visibility": "visible",
+      "score": 0.4981,
+      "contact_probability": 0.0014,
+      "contact": "hover",
+      "error_px": 1.339,
+      "x": 1234.66,
+      "y": 315.57
+     },
+     {
+      "sequence": 390,
+      "visibility": "visible",
+      "score": 0.4606,
+      "contact_probability": 0.0053,
+      "contact": "hover",
+      "error_px": 0.929,
+      "x": 956.01,
+      "y": 515.82
+     },
+     {
+      "sequence": 396,
+      "visibility": "visible",
+      "score": 0.6379,
+      "contact_probability": 0.0025,
+      "contact": "hover",
+      "error_px": 1.922,
+      "x": 940.95,
+      "y": 549.4
+     },
+     {
+      "sequence": 407,
+      "visibility": "visible",
+      "score": 0.4774,
+      "contact_probability": 0.0917,
+      "contact": "hover",
+      "error_px": 6.142,
+      "x": 1084.05,
+      "y": 541.51
+     },
+     {
+      "sequence": 420,
+      "visibility": "visible",
+      "score": 0.5184,
+      "contact_probability": 0.0042,
+      "contact": "hover",
+      "error_px": 2.35,
+      "x": 1212.3,
+      "y": 515.42
+     },
+     {
+      "sequence": 434,
+      "visibility": "visible",
+      "score": 0.5229,
+      "contact_probability": 0.0041,
+      "contact": "hover",
+      "error_px": 0.717,
+      "x": 1283.61,
+      "y": 421.45
+     },
+     {
+      "sequence": 450,
+      "visibility": "visible",
+      "score": 0.503,
+      "contact_probability": 0.0018,
+      "contact": "hover",
+      "error_px": 0.673,
+      "x": 1266.52,
+      "y": 365.97
+     },
+     {
+      "sequence": 460,
+      "visibility": "visible",
+      "score": 0.5173,
+      "contact_probability": 0.0015,
+      "contact": "hover",
+      "error_px": 6.165,
+      "x": 1275.72,
+      "y": 330.69
+     },
+     {
+      "sequence": 469,
+      "visibility": "visible",
+      "score": 0.4966,
+      "contact_probability": 0.0038,
+      "contact": "hover",
+      "error_px": 2.733,
+      "x": 1301.03,
+      "y": 274.28
+     },
+     {
+      "sequence": 479,
+      "visibility": "visible",
+      "score": 0.4585,
+      "contact_probability": 0.0022,
+      "contact": "hover",
+      "error_px": 3.561,
+      "x": 1308.02,
+      "y": 242.54
+     },
+     {
+      "sequence": 480,
+      "visibility": "visible",
+      "score": 0.4598,
+      "contact_probability": 0.0013,
+      "contact": "hover",
+      "error_px": 0.605,
+      "x": 1307.93,
+      "y": 241.72
+     },
+     {
+      "sequence": 487,
+      "visibility": "visible",
+      "score": 0.6107,
+      "contact_probability": 0.0031,
+      "contact": "hover",
+      "error_px": 1.675,
+      "x": 1300.03,
+      "y": 229.2
+     },
+     {
+      "sequence": 510,
+      "visibility": "visible",
+      "score": 0.4622,
+      "contact_probability": 0.0015,
+      "contact": "hover",
+      "error_px": 1.499,
+      "x": 1307.79,
+      "y": 227.6
+     },
+     {
+      "sequence": 540,
+      "visibility": "visible",
+      "score": 0.4686,
+      "contact_probability": 0.0016,
+      "contact": "hover",
+      "error_px": 358.871,
+      "x": 984.88,
+      "y": 188.22
+     },
+     {
+      "sequence": 570,
+      "visibility": "visible",
+      "score": 0.5201,
+      "contact_probability": 0.0057,
+      "contact": "hover",
+      "error_px": 383.65,
+      "x": 969.85,
+      "y": 267.67
+     },
+     {
+      "sequence": 587,
+      "visibility": "visible",
+      "score": 0.5254,
+      "contact_probability": 0.0058,
+      "contact": "hover",
+      "error_px": 403.916,
+      "x": 987.04,
+      "y": 275.57
+     },
+     {
+      "sequence": 600,
+      "visibility": "visible",
+      "score": 0.4756,
+      "contact_probability": 0.0046,
+      "contact": "hover",
+      "error_px": 408.779,
+      "x": 890.16,
+      "y": 260.67
+     },
+     {
+      "sequence": 630,
+      "visibility": "visible",
+      "score": 0.3437,
+      "contact_probability": 0.1944,
+      "contact": "hover",
+      "error_px": 2.242,
+      "x": 989.17,
+      "y": 508.33
+     },
+     {
+      "sequence": 648,
+      "visibility": "visible",
+      "score": 0.6657,
+      "contact_probability": 0.0006,
+      "contact": "hover",
+      "error_px": 4.773,
+      "x": 956.35,
+      "y": 515.63
+     },
+     {
+      "sequence": 690,
+      "visibility": "visible",
+      "score": 0.4483,
+      "contact_probability": 0.003,
+      "contact": "hover",
+      "error_px": 1.814,
+      "x": 794.81,
+      "y": 620.27
+     },
+     {
+      "sequence": 720,
+      "visibility": "visible",
+      "score": 0.3598,
+      "contact_probability": 0.0095,
+      "contact": "hover",
+      "error_px": 1.189,
+      "x": 828.73,
+      "y": 469.02
+     },
+     {
+      "sequence": 732,
+      "visibility": "visible",
+      "score": 0.3942,
+      "contact_probability": 0.4311,
+      "contact": "hover",
+      "error_px": 346.132,
+      "x": 652.95,
+      "y": 716.13
+     },
+     {
+      "sequence": 750,
+      "visibility": "visible",
+      "score": 0.4497,
+      "contact_probability": 0.0062,
+      "contact": "hover",
+      "error_px": 1.468,
+      "x": 829.0,
+      "y": 452.55
+     },
+     {
+      "sequence": 755,
+      "visibility": "visible",
+      "score": 0.5656,
+      "contact_probability": 0.0045,
+      "contact": "hover",
+      "error_px": 1.74,
+      "x": 836.58,
+      "y": 436.47
+     },
+     {
+      "sequence": 780,
+      "visibility": "visible",
+      "score": 0.4138,
+      "contact_probability": 0.0038,
+      "contact": "hover",
+      "error_px": 1.634,
+      "x": 883.72,
+      "y": 244.77
+     },
+     {
+      "sequence": 787,
+      "visibility": "visible",
+      "score": 0.3511,
+      "contact_probability": 0.0074,
+      "contact": "hover",
+      "error_px": 3.894,
+      "x": 901.09,
+      "y": 227.62
+     },
+     {
+      "sequence": 810,
+      "visibility": "visible",
+      "score": 0.2959,
+      "contact_probability": 0.0014,
+      "contact": "hover",
+      "error_px": 4.275,
+      "x": 1097.94,
+      "y": 246.41
+     },
+     {
+      "sequence": 840,
+      "visibility": "visible",
+      "score": 0.2652,
+      "contact_probability": 0.0156,
+      "contact": "hover",
+      "error_px": 537.373,
+      "x": 1277.22,
+      "y": 683.83
+     },
+     {
+      "sequence": 870,
+      "visibility": "visible",
+      "score": 0.4153,
+      "contact_probability": 0.0198,
+      "contact": "hover",
+      "error_px": 5.703,
+      "x": 1220.88,
+      "y": 212.27
+     },
+     {
+      "sequence": 1322,
+      "visibility": "visible",
+      "score": 0.4725,
+      "contact_probability": 0.0091,
+      "contact": "hover",
+      "error_px": 5.332,
+      "x": 958.28,
+      "y": 204.01
+     },
+     {
+      "sequence": 1722,
+      "visibility": "visible",
+      "score": 0.4411,
+      "contact_probability": 0.9594,
+      "contact": "touch",
+      "error_px": 5.094,
+      "x": 1076.64,
+      "y": 484.55
+     },
+     {
+      "sequence": 1740,
+      "visibility": "visible",
+      "score": 0.3033,
+      "contact_probability": 0.6983,
+      "contact": "touch",
+      "error_px": 5.546,
+      "x": 1076.93,
+      "y": 426.99
+     },
+     {
+      "sequence": 1746,
+      "visibility": "visible",
+      "score": 0.3173,
+      "contact_probability": 0.6701,
+      "contact": "touch",
+      "error_px": 6.516,
+      "x": 1084.91,
+      "y": 450.79
+     },
+     {
+      "sequence": 1752,
+      "visibility": "visible",
+      "score": 0.5306,
+      "contact_probability": 0.5807,
+      "contact": "touch",
+      "error_px": 1.906,
+      "x": 1068.65,
+      "y": 442.65
+     },
+     {
+      "sequence": 1760,
+      "visibility": "visible",
+      "score": 0.4789,
+      "contact_probability": 0.7015,
+      "contact": "touch",
+      "error_px": 7.066,
+      "x": 1076.71,
+      "y": 482.98
+     },
+     {
+      "sequence": 1776,
+      "visibility": "visible",
+      "score": 0.5957,
+      "contact_probability": 0.9973,
+      "contact": "touch",
+      "error_px": 5.846,
+      "x": 1044.25,
+      "y": 499.63
+     },
+     {
+      "sequence": 1780,
+      "visibility": "visible",
+      "score": 0.5674,
+      "contact_probability": 0.9602,
+      "contact": "touch",
+      "error_px": 3.04,
+      "x": 995.67,
+      "y": 492.47
+     },
+     {
+      "sequence": 1794,
+      "visibility": "visible",
+      "score": 0.4173,
+      "contact_probability": 0.9106,
+      "contact": "touch",
+      "error_px": 3.17,
+      "x": 1004.04,
+      "y": 402.85
+     },
+     {
+      "sequence": 1816,
+      "visibility": "visible",
+      "score": 0.4055,
+      "contact_probability": 0.9969,
+      "contact": "hover",
+      "error_px": 4.816,
+      "x": 1275.07,
+      "y": 221.52
+     }
+    ],
+    "usable_within_15px": 11,
+    "usable_recall": 0.2821,
+    "loss_rate": 0.6667,
+    "diagnostic_argmax_within_15px": 33
+   },
+   "false_alarms": null,
+   "exposure_probe": {
+    "gain_0.2": {
+     "visible": 39,
+     "hidden": 2,
+     "scores_hidden": [
+      0.22,
+      0.348
+     ],
+     "median_px": 8.144558533637117,
+     "p90_px": 467.5106516526979,
+     "within_15px": 21,
+     "found": 6,
+     "within_15px_when_found": 6
+    },
+    "gain_0.5": {
+     "visible": 39,
+     "hidden": 2,
+     "scores_hidden": [
+      0.261,
+      0.29
+     ],
+     "median_px": 5.0731818863706755,
+     "p90_px": 426.02291414264334,
+     "within_15px": 30,
+     "found": 11,
+     "within_15px_when_found": 10
+    },
+    "gain_1": {
+     "visible": 39,
+     "hidden": 2,
+     "scores_hidden": [
+      0.207,
+      0.211
+     ],
+     "median_px": 3.561345939196851,
+     "p90_px": 363.8266302556528,
+     "within_15px": 33,
+     "found": 6,
+     "within_15px_when_found": 6
+    },
+    "gain_1.4": {
+     "visible": 39,
+     "hidden": 2,
+     "scores_hidden": [
+      0.223,
+      0.246
+     ],
+     "median_px": 8.552479514021876,
+     "p90_px": 462.78773419051265,
+     "within_15px": 21,
+     "found": 7,
+     "within_15px_when_found": 7
+    }
+   },
+   "synthetic_probe": null
+  },
+  "WIN_20261205_21_38_14_Pro.mp4": {
+   "holdout": false,
+   "negative_frames": {
+    "train": 35,
+    "eval": 37
+   },
+   "false_alarms": {
+    "frames": 37,
+    "max_score": 0.391,
+    "above_threshold": 0
+   },
+   "exposure_probe": null,
+   "synthetic_probe": {
+    "augmented": {
+     "samples": 48,
+     "within_15px": 38,
+     "median_px": 4.411114845515286,
+     "found": 24
+    },
+    "gain_0.2": {
+     "samples": 48,
+     "within_15px": 37,
+     "median_px": 6.718384402361682,
+     "found": 17
+    },
+    "gain_0.5": {
+     "samples": 48,
+     "within_15px": 42,
+     "median_px": 3.720482417651287,
+     "found": 29
+    },
+    "gain_1.0": {
+     "samples": 48,
+     "within_15px": 44,
+     "median_px": 3.3458051413585803,
+     "found": 28
+    },
+    "gain_1.4": {
+     "samples": 48,
+     "within_15px": 43,
+     "median_px": 3.0431861264683064,
+     "found": 32
+    }
+   }
+  },
+  "pau_bic_phone.webm": {
+   "holdout": false,
+   "negative_frames": {
+    "train": 18,
+    "eval": 18
+   },
+   "train": {
+    "visible": 8,
+    "hidden": 3,
+    "scores_hidden": [
+     0.344,
+     0.409,
+     0.392
+    ],
+    "median_px": 18.232797598625332,
+    "p90_px": 159.48477834689993,
+    "within_15px": 4,
+    "found": 3,
+    "within_15px_when_found": 2,
+    "contact": {
+     "tp": 3,
+     "fn": 1,
+     "fp": 1,
+     "tn": 3
+    },
+    "frames": [
+     {
+      "sequence": 6,
+      "visibility": "visible",
+      "score": 0.4737,
+      "contact_probability": 0.0005,
+      "contact": "hover",
+      "error_px": 8.724,
+      "x": 703.63,
+      "y": 866.74
+     },
+     {
+      "sequence": 13,
+      "visibility": "visible",
+      "score": 0.547,
+      "contact_probability": 0.0015,
+      "contact": "hover",
+      "error_px": 4.706,
+      "x": 653.65,
+      "y": 909.79
+     },
+     {
+      "sequence": 19,
+      "visibility": "visible",
+      "score": 0.6408,
+      "contact_probability": 0.8634,
+      "contact": "touch",
+      "error_px": 3.77,
+      "x": 654.65,
+      "y": 933.73
+     },
+     {
+      "sequence": 26,
+      "visibility": "visible",
+      "score": 0.3049,
+      "contact_probability": 0.9988,
+      "contact": "touch",
+      "error_px": 8.493,
+      "x": 673.29,
+      "y": 893.64
+     },
+     {
+      "sequence": 45,
+      "visibility": "visible",
+      "score": 0.5208,
+      "contact_probability": 0.0032,
+      "contact": "hover",
+      "error_px": 27.742,
+      "x": 710.06,
+      "y": 892.98
+     },
+     {
+      "sequence": 58,
+      "visibility": "visible",
+      "score": 0.36,
+      "contact_probability": 0.643,
+      "contact": "touch",
+      "error_px": 375.381,
+      "x": 341.91,
+      "y": 739.54
+     },
+     {
+      "sequence": 84,
+      "visibility": "visible",
+      "score": 0.4728,
+      "contact_probability": 0.0049,
+      "contact": "touch",
+      "error_px": 40.196,
+      "x": 689.1,
+      "y": 866.05
+     },
+     {
+      "sequence": 97,
+      "visibility": "visible",
+      "score": 0.4851,
+      "contact_probability": 0.9274,
+      "contact": "hover",
+      "error_px": 66.958,
+      "x": 678.06,
+      "y": 907.68
+     },
+     {
+      "sequence": 130,
+      "visibility": "absent",
+      "score": 0.344,
+      "contact_probability": 0.3677,
+      "contact": "hover"
+     },
+     {
+      "sequence": 143,
+      "visibility": "absent",
+      "score": 0.4089,
+      "contact_probability": 0.4028,
+      "contact": "hover"
+     },
+     {
+      "sequence": 156,
+      "visibility": "absent",
+      "score": 0.3919,
+      "contact_probability": 0.4373,
+      "contact": "hover"
+     }
+    ],
+    "usable_within_15px": 2,
+    "usable_recall": 0.25,
+    "loss_rate": 0.625,
+    "diagnostic_argmax_within_15px": 4
+   },
+   "false_alarms": {
+    "frames": 18,
+    "max_score": 0.434,
+    "above_threshold": 0
+   },
+   "exposure_probe": null,
+   "synthetic_probe": {
+    "augmented": {
+     "samples": 48,
+     "within_15px": 38,
+     "median_px": 3.8278912638495095,
+     "found": 25
+    },
+    "gain_0.2": {
+     "samples": 48,
+     "within_15px": 40,
+     "median_px": 4.432352523376659,
+     "found": 19
+    },
+    "gain_0.5": {
+     "samples": 48,
+     "within_15px": 43,
+     "median_px": 2.7626456975784333,
+     "found": 26
+    },
+    "gain_1.0": {
+     "samples": 48,
+     "within_15px": 42,
+     "median_px": 2.54118233012321,
+     "found": 30
+    },
+    "gain_1.4": {
+     "samples": 48,
+     "within_15px": 39,
+     "median_px": 3.140816815898561,
+     "found": 31
+    }
+   }
+  },
+  "pencil_spirograph.webm": {
+   "holdout": false,
+   "negative_frames": {
+    "train": 0,
+    "eval": 0
+   },
+   "train": {
+    "visible": 6,
+    "hidden": 0,
+    "scores_hidden": [],
+    "median_px": 262.6565591231145,
+    "p90_px": 525.6513438958079,
+    "within_15px": 0,
+    "found": 0,
+    "within_15px_when_found": 0,
+    "contact": {
+     "tp": 3,
+     "fn": 2,
+     "fp": 0,
+     "tn": 1
+    },
+    "frames": [
+     {
+      "sequence": 360,
+      "visibility": "visible",
+      "score": 0.275,
+      "contact_probability": 0.0202,
+      "contact": "hover",
+      "error_px": 692.528,
+      "x": 1127.67,
+      "y": 850.64
+     },
+     {
+      "sequence": 801,
+      "visibility": "visible",
+      "score": 0.2198,
+      "contact_probability": 0.0124,
+      "contact": "touch",
+      "error_px": 204.592,
+      "x": 719.84,
+      "y": 465.14
+     },
+     {
+      "sequence": 1243,
+      "visibility": "visible",
+      "score": 0.4355,
+      "contact_probability": 0.9987,
+      "contact": "touch",
+      "error_px": 258.633,
+      "x": 975.83,
+      "y": 738.1
+     },
+     {
+      "sequence": 2127,
+      "visibility": "visible",
+      "score": 0.3098,
+      "contact_probability": 0.0299,
+      "contact": "touch",
+      "error_px": 358.775,
+      "x": 1078.53,
+      "y": 827.75
+     },
+     {
+      "sequence": 2568,
+      "visibility": "visible",
+      "score": 0.3232,
+      "contact_probability": 1.0,
+      "contact": "touch",
+      "error_px": 266.68,
+      "x": 968.26,
+      "y": 737.38
+     },
+     {
+      "sequence": 3010,
+      "visibility": "visible",
+      "score": 0.2932,
+      "contact_probability": 0.9999,
+      "contact": "touch",
+      "error_px": 256.099,
+      "x": 1112.15,
+      "y": 721.46
+     }
+    ],
+    "usable_within_15px": 0,
+    "usable_recall": 0.0,
+    "loss_rate": 1.0,
+    "diagnostic_argmax_within_15px": 0
+   },
+   "false_alarms": null,
+   "exposure_probe": null,
+   "synthetic_probe": null
+  },
+  "peter_minuscule.webm": {
+   "holdout": false,
+   "negative_frames": {
+    "train": 0,
+    "eval": 1
+   },
+   "train": {
+    "visible": 7,
+    "hidden": 1,
+    "scores_hidden": [
+     0.256
+    ],
+    "median_px": 476.33738729678674,
+    "p90_px": 675.223413562379,
+    "within_15px": 0,
+    "found": 1,
+    "within_15px_when_found": 0,
+    "contact": {
+     "tp": 3,
+     "fn": 4,
+     "fp": 0,
+     "tn": 0
+    },
+    "frames": [
+     {
+      "sequence": 4250,
+      "visibility": "visible",
+      "score": 0.3919,
+      "contact_probability": 0.0469,
+      "contact": "touch",
+      "error_px": 71.274,
+      "x": 441.75,
+      "y": 216.15
+     },
+     {
+      "sequence": 4397,
+      "visibility": "absent",
+      "score": 0.2561,
+      "contact_probability": 1.0,
+      "contact": "hover"
+     },
+     {
+      "sequence": 4543,
+      "visibility": "visible",
+      "score": 0.3597,
+      "contact_probability": 0.0695,
+      "contact": "touch",
+      "error_px": 476.337,
+      "x": 950.01,
+      "y": 543.41
+     },
+     {
+      "sequence": 4690,
+      "visibility": "visible",
+      "score": 0.248,
+      "contact_probability": 0.9994,
+      "contact": "touch",
+      "error_px": 619.412,
+      "x": 231.25,
+      "y": 174.66
+     },
+     {
+      "sequence": 4837,
+      "visibility": "visible",
+      "score": 0.4478,
+      "contact_probability": 0.0103,
+      "contact": "touch",
+      "error_px": 537.911,
+      "x": 750.54,
+      "y": 336.68
+     },
+     {
+      "sequence": 4984,
+      "visibility": "visible",
+      "score": 0.417,
+      "contact_probability": 0.9962,
+      "contact": "touch",
+      "error_px": 758.941,
+      "x": 320.71,
+      "y": 174.92
+     },
+     {
+      "sequence": 5130,
+      "visibility": "visible",
+      "score": 0.2499,
+      "contact_probability": 0.9913,
+      "contact": "touch",
+      "error_px": 414.971,
+      "x": 249.01,
+      "y": 185.89
+     },
+     {
+      "sequence": 5277,
+      "visibility": "visible",
+      "score": 0.5023,
+      "contact_probability": 0.0992,
+      "contact": "touch",
+      "error_px": 225.557,
+      "x": 496.16,
+      "y": 184.46
+     }
+    ],
+    "usable_within_15px": 0,
+    "usable_recall": 0.0,
+    "loss_rate": 0.8571,
+    "diagnostic_argmax_within_15px": 0
+   },
+   "false_alarms": {
+    "frames": 1,
+    "max_score": 0.256,
+    "above_threshold": 0
+   },
+   "exposure_probe": null,
+   "synthetic_probe": {
+    "augmented": {
+     "samples": 48,
+     "within_15px": 28,
+     "median_px": 10.662892388134892,
+     "found": 14
+    },
+    "gain_0.2": {
+     "samples": 48,
+     "within_15px": 23,
+     "median_px": 18.101681841444595,
+     "found": 10
+    },
+    "gain_0.5": {
+     "samples": 48,
+     "within_15px": 30,
+     "median_px": 6.606317943714536,
+     "found": 18
+    },
+    "gain_1.0": {
+     "samples": 48,
+     "within_15px": 36,
+     "median_px": 5.63050631171752,
+     "found": 20
+    },
+    "gain_1.4": {
+     "samples": 48,
+     "within_15px": 31,
+     "median_px": 8.33301548932797,
+     "found": 16
+    }
+   }
+  }
+ },
+ "initial_checkpoint_provenance_status": "unknown",
+ "trained_clips": [
+  "WIN_20261205_19_22_38_Pro.mp4",
+  "WIN_20261205_21_38_14_Pro.mp4",
+  "pau_bic_phone.webm",
+  "pencil_spirograph.webm",
+  "peter_minuscule.webm"
+ ],
+ "holdout_clips": [
+  "WIN_20261205_21_05_33_Pro.mp4"
+ ]
 }

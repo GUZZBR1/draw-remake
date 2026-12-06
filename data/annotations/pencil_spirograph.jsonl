@@ -1,0 +1,7 @@
+{"type": "meta", "video_sha256": "c3f2d85b62705463329ffbe8e2fd1a8ed3e468fca22ed5fcb89c36de76f69811", "width": 1920, "height": 1080, "annotator": "antigravity-visual", "reviewed_by_human": false, "creator": "The Scratching Pencil", "license": "CC BY 3.0", "source": "https://commons.wikimedia.org/wiki/File:%28ASMR%29_The_Scratching_Pencil%2C_Episode_1-_Spirograph.webm", "region": [500, 150, 1000, 750]}
+{"type": "frame", "sequence": 360, "visibility": "visible", "contact": "hover", "tip_image": [1502.0, 268.0]}
+{"type": "frame", "sequence": 801, "visibility": "visible", "contact": "touch", "tip_image": [862.0, 318.0]}
+{"type": "frame", "sequence": 1243, "visibility": "visible", "contact": "touch", "tip_image": [1168.0, 565.0]}
+{"type": "frame", "sequence": 2127, "visibility": "visible", "contact": "touch", "tip_image": [1032.0, 472.0]}
+{"type": "frame", "sequence": 2568, "visibility": "visible", "contact": "touch", "tip_image": [1185.0, 582.0]}
+{"type": "frame", "sequence": 3010, "visibility": "visible", "contact": "touch", "tip_image": [915.0, 558.0]}

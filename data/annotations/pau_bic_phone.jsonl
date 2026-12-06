@@ -1,0 +1,12 @@
+{"type": "meta", "video_sha256": "aff72a1ebafff04a86917fc79662322abddec4df026c8ea8faa9c8f4dd9843ab", "width": 1080, "height": 1920, "frames": 163, "annotator": "antigravity-visual", "reviewed_by_human": false, "creator": "Pau Colominas", "license": "CC BY-SA 4.0", "source": "https://commons.wikimedia.org/wiki/File:Grafia_de_l%27ela_geminada_amb_el_punt_volat_al_final.webm", "negative_ranges": [[125, 160]], "region": [300, 600, 750, 950]}
+{"type": "frame", "sequence": 6, "visibility": "visible", "contact": "hover", "tip_image": [695.0, 868.0]}
+{"type": "frame", "sequence": 13, "visibility": "visible", "contact": "hover", "tip_image": [658.0, 908.0]}
+{"type": "frame", "sequence": 19, "visibility": "visible", "contact": "touch", "tip_image": [658.0, 932.0]}
+{"type": "frame", "sequence": 26, "visibility": "visible", "contact": "touch", "tip_image": [666.0, 898.0]}
+{"type": "frame", "sequence": 45, "visibility": "visible", "contact": "hover", "tip_image": [698.0, 868.0]}
+{"type": "frame", "sequence": 58, "visibility": "visible", "contact": "touch", "tip_image": [692.0, 875.0]}
+{"type": "frame", "sequence": 84, "visibility": "visible", "contact": "touch", "tip_image": [726.0, 882.0]}
+{"type": "frame", "sequence": 97, "visibility": "visible", "contact": "hover", "tip_image": [732.0, 868.0]}
+{"type": "frame", "sequence": 130, "visibility": "absent", "contact": "hover"}
+{"type": "frame", "sequence": 143, "visibility": "absent", "contact": "hover"}
+{"type": "frame", "sequence": 156, "visibility": "absent", "contact": "hover"}

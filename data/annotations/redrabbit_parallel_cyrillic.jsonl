@@ -1,0 +1,10 @@
+{"type":"meta","video":"redrabbit_parallel_cyrillic.webm","video_sha256":"1fb4097400ffe7bde311a5bc5c558534db0464c4c7eb95f656a678aafa429861","source":"https://commons.wikimedia.org/wiki/File:(Parallel_Pen)_%D0%BA%D0%B8%D1%80%D0%B8%D0%BB%D0%BB%D0%B8%D1%86%D0%B0_%D0%BA%D0%B0%D0%BB%D0%BB%D0%B8%D0%B3%D1%80%D0%B0%D1%84%D0%B8%D1%8F_-_%D0%A1%D0%B2%D0%B5%D1%82%D0%BB%D0%B0%D0%BD%D0%B0.webm","license":"CC BY 3.0","splits":{"train":[[0,1623]]}}
+{"type":"frame","sequence":81,"visibility":"visible","tip_image":[730.0,540.0],"contact":"touch"}
+{"type":"frame","sequence":253,"visibility":"visible","tip_image":[1160.0,505.0],"contact":"hover"}
+{"type":"frame","sequence":426,"visibility":"visible","tip_image":[1455.0,450.0],"contact":"touch"}
+{"type":"frame","sequence":598,"visibility":"visible","tip_image":[1140.0,745.0],"contact":"hover"}
+{"type":"frame","sequence":771,"visibility":"visible","tip_image":[1325.0,465.0],"contact":"touch"}
+{"type":"frame","sequence":943,"visibility":"visible","tip_image":[1115.0,725.0],"contact":"hover"}
+{"type":"frame","sequence":1116,"visibility":"visible","tip_image":[905.0,575.0],"contact":"touch"}
+{"type":"frame","sequence":1288,"visibility":"visible","tip_image":[1325.0,815.0],"contact":"touch"}
+{"type":"frame","sequence":1461,"visibility":"visible","tip_image":[1005.0,760.0],"contact":"touch"}

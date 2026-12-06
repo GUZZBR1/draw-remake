@@ -5,9 +5,6 @@ target_sources(drawremake_core
         capture/synthetic_frame_source.cpp
         capture/video_file_frame_source.cpp
         contact/contact_classifier.cpp
-        contact/composite_contact_evidence.cpp
-        contact/ink_trail_contact_evidence.cpp
-        contact/shadow_contact_evidence.cpp
         core/homography.cpp
         core/jsonl.cpp
         ink/ink_engine.cpp

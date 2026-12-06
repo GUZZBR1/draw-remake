@@ -8,8 +8,8 @@ Este arquivo orienta qualquer agente que trabalhe neste repositório. Leia `VISI
 - **Aprendizado sobre heurística:** quando um problema visual (ponta da caneta, contato `hover`/`touch`, oclusão) exige limiares manuais de cor/saturação/tamanho que quebram com iluminação ou mão diferente, **não empilhe mais heurísticas**. Resolva no modelo pequeno (< 100k parâmetros, < 400 KB ONNX, 60+ FPS em CPU) alimentado por dados reais limpos e rotulados.
 - **Menos código, mais sinal:** cada arquivo, canal de saída e truque de pré-processamento precisa se pagar em métrica real em vídeo **nunca visto no treino** (`--holdout`). Se empatar ou não melhorar número real, **delete**.
 - **Iteração rápida em GPU sob demanda (receita Kaggle sem `QUEUED`):** use diretamente `kaggle` CLI ou `colab` CLI (lendo logs e erros diretamente) em vez de construir infraestrutura pesada de MLOps. Ao lançar no Kaggle:
-  1. Se atualizou um dataset, aguarde `kaggle datasets status <owner>/<slug>` retornar `ready` **antes** de dar `kaggle kernels push` — enviar o kernel enquanto o dataset ainda está sendo criado trava o worker em `QUEUED`.
-  2. Especifique sempre o acelerador: `--accelerator NvidiaTeslaT4` no `kaggle kernels push` (ou `"machine_shape": "NvidiaTeslaT4"` no `kernel-metadata.json`) — `enable_gpu: true` sozinho envia `machine_shape` vazio e o kernel pode ficar `QUEUED` indefinidamente.
+  1. Se atualizou um dataset (`kaggle datasets version`), aguarde `kaggle datasets status <owner>/<slug>` retornar `ready` **e espere ~2–3 minutos extras** para replicação interna antes de dar `kaggle kernels push` — enviar imediatamente após o upload trava o worker em `QUEUED`. No script do kernel, localize o dataset com `glob('/kaggle/input/**/train.py', recursive=True)` (o mount path varia entre containers).
+  2. Especifique sempre o acelerador e o metadata completo no `kernel-metadata.json`: `"enable_gpu": true`, `"enable_internet": true`, `"keywords": ["gpu"]`, `"machine_shape": "NvidiaTeslaT4"`, e passe `--accelerator NvidiaTeslaT4` no `kaggle kernels push` — faltar `machine_shape` ou deixar `enable_internet: false` trava o kernel em `QUEUED` indefinidamente.
   3. **Reutilize sempre o mesmo slug de kernel** (`guzzbr/drawremake-tipnet-train`) em vez de criar slugs novos (`-a2`, `-b`, etc.): o Kaggle limita a **2 sessões GPU em batch simultâneas** por conta (`Maximum batch GPU session count of 2 reached`). Antes de subir, cheque `kaggle kernels status <slug>` para confirmar que não há 2 sessões presas.
   4. No `DataLoader`, limite workers a `min(4, os.cpu_count() or 2)` com `pin_memory=(device.type == 'cuda')` e `persistent_workers=True` para não travar nos 4 vCPUs do Kaggle.
 
@@ -199,6 +199,7 @@ No WSL, `/dev/video*` pode não existir. Isso é limitação do ambiente, não d
 
 - Anote posição da ponta, visibilidade e eventos de contato no nível de frame.
 - Separe treino/validação/teste por sessão, caneta, usuário e iluminação. Divisão aleatória de frames vizinhos contamina o teste.
+- A revisão de rótulos é feita pela IA (visão computacional), frame a frame. Não pedir revisão humana nem nova gravação como condição para treino ou promoção; a equipe é pequena e os rótulos por IA são aceitos.
 - Nunca ajuste hiperparâmetros no conjunto de teste.
 - Registre versão do dataset, versão do modelo, hash ONNX e métricas antes/depois em toda mudança de modelo.
 - Dados grandes ficam fora do git ou em Git LFS/manifesto; não commitar vídeos pesados nem checkpoints brutos.

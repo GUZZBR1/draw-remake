@@ -1,0 +1,9 @@
+{"type": "meta", "video_sha256": "35c684b1743634e242ca791f1ee172827a4ef84bdefb051b5970e99bcd50c207", "width": 1280, "height": 720, "annotator": "antigravity-visual", "reviewed_by_human": false, "creator": "Peter Unbehauen", "license": "CC BY 3.0", "source": "https://commons.wikimedia.org/wiki/File:Handwriting_Minuscule_Alphabet.webm", "negative_ranges": [[4397, 4397]], "region": [100, 100, 1080, 560]}
+{"type": "frame", "sequence": 4250, "visibility": "visible", "contact": "touch", "tip_image": [382.0, 255.0]}
+{"type": "frame", "sequence": 4397, "visibility": "absent", "contact": "hover"}
+{"type": "frame", "sequence": 4543, "visibility": "visible", "contact": "touch", "tip_image": [622.0, 198.0]}
+{"type": "frame", "sequence": 4690, "visibility": "visible", "contact": "touch", "tip_image": [790.0, 442.0]}
+{"type": "frame", "sequence": 4837, "visibility": "visible", "contact": "touch", "tip_image": [225.0, 222.0]}
+{"type": "frame", "sequence": 4984, "visibility": "visible", "contact": "touch", "tip_image": [1050.0, 385.0]}
+{"type": "frame", "sequence": 5130, "visibility": "visible", "contact": "touch", "tip_image": [595.0, 415.0]}
+{"type": "frame", "sequence": 5277, "visibility": "visible", "contact": "touch", "tip_image": [612.0, 378.0]}

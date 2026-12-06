@@ -15,9 +15,7 @@
 #ifdef DRAWREMAKE_HAS_ONNX
 #include "tracking/onnx_tip_model.hpp"
 #endif
-#include "contact/composite_contact_evidence.hpp"
-#include "contact/ink_trail_contact_evidence.hpp"
-#include "contact/shadow_contact_evidence.hpp"
+#include "contact/contact_classifier.hpp"
 #include "ink/ink_engine.hpp"
 #include "render/diagnostic_image_renderer.hpp"
 #include "ink/stroke_commit_trigger.hpp"
@@ -213,11 +211,25 @@ int main(int argc, char** argv) {
             throw std::runtime_error("--pen-model requer build com DRAWREMAKE_ONNXRUNTIME_ROOT");
         }
 #endif
-        drawremake::ShadowContactEvidenceExtractor shadow_evidence;
-        drawremake::InkTrailContactEvidenceExtractor ink_evidence;
-        drawremake::CompositeContactEvidenceExtractor contact_evidence;
-        contact_evidence.addExtractor(&shadow_evidence);
-        contact_evidence.addExtractor(&ink_evidence);
+        class SyntheticContactEvidenceExtractor final : public drawremake::ContactEvidenceExtractor {
+        public:
+            SyntheticContactEvidenceExtractor(std::uint64_t start, std::uint64_t end) : start_(start), end_(end) {}
+            [[nodiscard]] drawremake::ContactFeatures extract(const drawremake::FramePacket& frame,
+                                                              const drawremake::PenObservation& pen) override {
+                drawremake::ContactFeatures f;
+                f.sequence = frame.sequence;
+                f.timestamp_ns = frame.timestamp_ns;
+                f.pen_visible = pen.tip_visible;
+                const bool in_window = frame.sequence >= start_ && frame.sequence < end_;
+                f.touch_score = in_window ? 0.9F : 0.1F;
+                f.evidence_confidence = pen.tip_visible ? 0.95F : 0.0F;
+                return f;
+            }
+        private:
+            std::uint64_t start_;
+            std::uint64_t end_;
+        };
+        SyntheticContactEvidenceExtractor contact_evidence(synthetic_contact_start, synthetic_contact_end);
         class ModelContactEvidenceExtractor final : public drawremake::ContactEvidenceExtractor {
         public:
             [[nodiscard]] drawremake::ContactFeatures extract(const drawremake::FramePacket& frame,
@@ -246,6 +258,9 @@ int main(int argc, char** argv) {
             modules.contact_classifier = &contact_classifier;
             modules.ink = &ink;
         } else if (visual_contact && observer != nullptr) {
+            if (!use_synthetic) {
+                throw std::runtime_error("--visual-contact só é suportado com --synthetic; em vídeo real use --model-contact");
+            }
             modules.contact_evidence = &contact_evidence;
             modules.contact_classifier = &contact_classifier;
             modules.ink = &ink;

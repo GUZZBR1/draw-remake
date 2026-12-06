@@ -49,6 +49,7 @@ def main():
     assert 25.0 <= report['effective_fps'] <= 65.0, report
     assert report['rss_bytes'] is not None and report['rss_bytes'] > 0
     assert report['rss_start_bytes'] is not None
+    assert report['contact_evidence'] == 'none'
 
     with tempfile.TemporaryDirectory(prefix='drawremake-perf-render-') as temporary:
         render_dir = Path(temporary) / 'frames'
@@ -57,6 +58,7 @@ def main():
         assert full['stages']['render']['count'] == 30, full
         assert full['stages']['contact']['count'] == 30, full
         assert full['stages']['ink']['count'] == 30, full
+        assert full['contact_evidence'] == 'synthetic', full
         assert len(list(render_dir.glob('frame_*.png'))) == 30
 
     stages = full['stages']

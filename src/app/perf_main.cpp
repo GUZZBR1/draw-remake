@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <cstdint>
 #include <iostream>
 #include <memory>
 #include <sstream>
@@ -15,9 +17,7 @@
 #ifdef DRAWREMAKE_HAS_ONNX
 #include "tracking/onnx_tip_model.hpp"
 #endif
-#include "contact/composite_contact_evidence.hpp"
-#include "contact/ink_trail_contact_evidence.hpp"
-#include "contact/shadow_contact_evidence.hpp"
+#include "contact/contact_classifier.hpp"
 #include "ink/ink_engine.hpp"
 #include "render/diagnostic_image_renderer.hpp"
 
@@ -107,18 +107,18 @@ int main(int argc, char** argv) {
     }
 
     try {
+        drawremake::SyntheticSceneSpec synthetic_spec;
         std::unique_ptr<drawremake::FrameSource> source;
         if (input_path.empty()) {
-            drawremake::SyntheticSceneSpec spec;
-            spec.width = width;
-            spec.height = height;
-            spec.frame_count = frames;
-            spec.pen_enabled = true;
-            spec.pen_contact_enabled = visual_contact;
-            spec.ink_enabled = visual_contact;
-            spec.shadow_enabled = visual_contact;
+            synthetic_spec.width = width;
+            synthetic_spec.height = height;
+            synthetic_spec.frame_count = frames;
+            synthetic_spec.pen_enabled = true;
+            synthetic_spec.pen_contact_enabled = visual_contact;
+            synthetic_spec.ink_enabled = visual_contact;
+            synthetic_spec.shadow_enabled = visual_contact;
             track_pen = true;
-            source = std::make_unique<drawremake::SyntheticFrameSource>(spec);
+            source = std::make_unique<drawremake::SyntheticFrameSource>(synthetic_spec);
         } else {
             source = std::make_unique<drawremake::VideoFileFrameSource>(input_path);
         }
@@ -151,11 +151,43 @@ int main(int argc, char** argv) {
             throw std::runtime_error("--pen-model requer build com DRAWREMAKE_ONNXRUNTIME_ROOT");
         }
 #endif
-        drawremake::ShadowContactEvidenceExtractor shadow_evidence;
-        drawremake::InkTrailContactEvidenceExtractor ink_evidence;
-        drawremake::CompositeContactEvidenceExtractor contact_evidence;
-        contact_evidence.addExtractor(&shadow_evidence);
-        contact_evidence.addExtractor(&ink_evidence);
+        class ModelContactEvidenceExtractor final : public drawremake::ContactEvidenceExtractor {
+        public:
+            [[nodiscard]] drawremake::ContactFeatures extract(const drawremake::FramePacket& frame,
+                                                              const drawremake::PenObservation& pen) override {
+                drawremake::ContactFeatures f;
+                f.sequence = frame.sequence;
+                f.timestamp_ns = frame.timestamp_ns;
+                f.pen_visible = pen.tip_visible;
+                if (pen.contact_probability.has_value()) {
+                    f.touch_score = *pen.contact_probability;
+                    f.evidence_confidence = pen.confidence;
+                }
+                return f;
+            }
+        };
+        class SyntheticContactEvidenceExtractor final : public drawremake::ContactEvidenceExtractor {
+        public:
+            SyntheticContactEvidenceExtractor(int start, int end) : start_(start), end_(end) {}
+            [[nodiscard]] drawremake::ContactFeatures extract(const drawremake::FramePacket& frame,
+                                                              const drawremake::PenObservation& pen) override {
+                drawremake::ContactFeatures f;
+                f.sequence = frame.sequence;
+                f.timestamp_ns = frame.timestamp_ns;
+                f.pen_visible = pen.tip_visible;
+                const bool in_window = frame.sequence >= static_cast<std::uint64_t>(std::max(0, start_)) &&
+                                       frame.sequence < static_cast<std::uint64_t>(std::max(0, end_));
+                f.touch_score = in_window ? 0.9F : 0.1F;
+                f.evidence_confidence = pen.tip_visible ? 0.95F : 0.0F;
+                return f;
+            }
+        private:
+            int start_;
+            int end_;
+        };
+        ModelContactEvidenceExtractor model_contact_evidence;
+        SyntheticContactEvidenceExtractor synthetic_contact_evidence(synthetic_spec.pen_contact_start_frame,
+                                                                     synthetic_spec.pen_contact_end_frame);
         drawremake::ContactClassifier contact_classifier;
         drawremake::InkEngine ink;
         drawremake::PenObserver* observer = pen_tracker.get();
@@ -173,8 +205,18 @@ int main(int argc, char** argv) {
                 diagnostic_renderer->render(snapshot);
             };
         }
-        if (visual_contact && observer != nullptr) {
-            modules.contact_evidence = &contact_evidence;
+        const char* contact_evidence_kind = "none";
+        if (visual_contact) {
+            if (model_tracker != nullptr) {
+                modules.contact_evidence = &model_contact_evidence;
+                contact_evidence_kind = "model";
+            } else {
+                if (!input_path.empty()) {
+                    throw std::runtime_error("--visual-contact em drawremake_perf requer --pen-model em vídeo real");
+                }
+                modules.contact_evidence = &synthetic_contact_evidence;
+                contact_evidence_kind = "synthetic";
+            }
             modules.contact_classifier = &contact_classifier;
             modules.ink = &ink;
         }
@@ -201,6 +243,7 @@ int main(int argc, char** argv) {
                   << "  \"paper_locked\":" << summary.paper_locked << ",\n"
                   << "  \"media_duration_ns\":" << summary.media_duration_ns << ",\n"
                   << "  \"effective_fps\":" << effective_fps_value << ",\n"
+                  << "  \"contact_evidence\":\"" << contact_evidence_kind << "\",\n"
                   << "  \"rss_bytes\":";
         std::cout << (final_rss.has_value() ? std::to_string(*final_rss) : std::string("null"));
         std::cout << ",\n  \"rss_start_bytes\":";
