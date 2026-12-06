@@ -37,6 +37,9 @@ struct PaperTrackerConfig {
     int detection_width = 480;
     float min_area_fraction = 0.08F;
     int consecutive_detections_required = 3;
+    // While locked, re-run full detection only every Nth frame and when the confident pad is
+    // being written on; the rest of the time the previous quad is republished untouched.
+    int detection_interval_frames = 5;
     int max_coast_frames = 15;
     float temporal_smoothing_alpha = 0.35F;
     float max_smoothing_jump_px = 30.0F;
@@ -49,6 +52,12 @@ public:
 
     [[nodiscard]] PaperState update(const FramePacket& frame);
 
+    // Optional hint from the paper-side consumer: lets detection stay on its slow cadence while
+    // a stroke is confirmed and drop back to per-frame detection when nothing is being written.
+    void notifyPenTipNormalized(const std::optional<Point2f>& tip_normalized) {
+        pen_tip_normalized_ = tip_normalized;
+    }
+
 private:
     [[nodiscard]] PaperState updateCalibrated(const FramePacket& frame);
 
@@ -58,6 +67,10 @@ private:
     bool has_previous_corners_ = false;
     int consecutive_detections_ = 0;
     int missed_frames_ = 0;
+    int frames_since_detection_ = 0;
+    bool has_last_detection_confidence_ = false;
+    float last_detection_confidence_ = 0.0F;
+    std::optional<Point2f> pen_tip_normalized_;
 };
 
 }  // namespace drawremake

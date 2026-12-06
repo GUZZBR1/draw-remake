@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <opencv2/imgproc.hpp>
 #include <utility>
 #include <vector>
+
+#include "core/corner_ordering.hpp"
+#include "core/frame_view.hpp"
 
 namespace drawremake {
 namespace {
@@ -17,46 +19,21 @@ struct Detection {
     bool rectangle_fallback = false;
 };
 
-cv::Mat makeFrameView(const FramePacket& frame) {
-    const int type = frame.format == PixelFormat::Gray8 ? CV_8UC1 : CV_8UC3;
-    return {frame.height, frame.width, type, const_cast<std::byte*>(frame.data()),
-            static_cast<std::size_t>(frame.stride_bytes)};
-}
-
 Quad normalizedPaperCorners() {
     return {{{0.0F, 0.0F}, {1.0F, 0.0F}, {1.0F, 1.0F}, {0.0F, 1.0F}}};
 }
 
-Quad orderCorners(const std::vector<cv::Point2f>& input) {
-    cv::Point2f center(0.0F, 0.0F);
-    for (const auto& point : input) {
-        center.x += point.x / static_cast<float>(input.size());
-        center.y += point.y / static_cast<float>(input.size());
+// Corner identity is continuous, not heuristic: the previous frame's corners anchor the winding
+// so a sheet rotated away from the camera diagonal never silently swaps TL/TR/BR/BL.
+Quad orderCorners(const std::vector<cv::Point2f>& input, const Quad* identity_hint) {
+    Quad quad{};
+    if (input.size() != quad.size()) {
+        return quad;
     }
-
-    std::vector<cv::Point2f> ordered = input;
-    std::sort(ordered.begin(), ordered.end(), [center](const cv::Point2f& a, const cv::Point2f& b) {
-        const float angle_a = std::atan2(a.y - center.y, a.x - center.x);
-        const float angle_b = std::atan2(b.y - center.y, b.x - center.x);
-        return angle_a < angle_b;
-    });
-
-    std::size_t top_left_index = 0;
-    float top_left_sum = std::numeric_limits<float>::max();
-    for (std::size_t i = 0; i < ordered.size(); ++i) {
-        const float sum = ordered[i].x + ordered[i].y;
-        if (sum < top_left_sum) {
-            top_left_sum = sum;
-            top_left_index = i;
-        }
+    for (std::size_t i = 0; i < quad.size(); ++i) {
+        quad[i] = {input[i].x, input[i].y};
     }
-
-    Quad result{};
-    for (std::size_t i = 0; i < result.size(); ++i) {
-        const auto& point = ordered[(top_left_index + i) % ordered.size()];
-        result[i] = {point.x, point.y};
-    }
-    return result;
+    return orderQuadCorners(quad, identity_hint);
 }
 
 float meanCornerDistance(const Quad& a, const Quad& b) {
@@ -102,13 +79,15 @@ std::vector<cv::Point2f> largestContourRectangle(const std::vector<std::vector<c
     return points;
 }
 
-Detection detectPaper(const FramePacket& frame, const PaperTrackerConfig& config) {
+Detection detectPaper(const FramePacket& frame,
+                     const PaperTrackerConfig& config,
+                     const Quad* identity_hint) {
     Detection result;
     if (!frame.isValid()) {
         return result;
     }
 
-    const cv::Mat view = makeFrameView(frame);
+    const cv::Mat view = frameView(frame);
     cv::Mat gray;
     if (frame.format == PixelFormat::Gray8) {
         gray = view;
@@ -199,7 +178,7 @@ Detection detectPaper(const FramePacket& frame, const PaperTrackerConfig& config
         return result;
     }
 
-    Quad ordered = orderCorners(best_corners);
+    Quad ordered = orderCorners(best_corners, identity_hint);
     const double inverse_scale = 1.0 / scale;
     for (auto& corner : ordered) {
         corner.x = static_cast<float>(static_cast<double>(corner.x) * inverse_scale);
@@ -250,22 +229,26 @@ PaperState PaperTracker::updateCalibrated(const FramePacket& frame) {
         return state;
     }
     if (!has_previous_corners_) {
-        previous_corners_ = *config_.calibrated_corners_normalized;
-        for (auto& corner : previous_corners_) {
+        Quad calibrated = *config_.calibrated_corners_normalized;
+        for (auto& corner : calibrated) {
             corner.x *= static_cast<float>(frame.width - 1);
             corner.y *= static_cast<float>(frame.height - 1);
         }
+        previous_corners_ = orderQuadCorners(calibrated, nullptr);
         has_previous_corners_ = true;
     }
 
     const auto fit = trackQuadEdges(frame, previous_corners_, config_.edge_tracking);
     if (fit.has_value()) {
-        auto homography = Homography::fromPointCorrespondences(fit->corners, normalizedPaperCorners());
+        // Edge lines are unlabelled, so an intersection can come back reordered. Re-anchor every
+        // refined quad to the calibrated orientation instead of trusting the tracker's order.
+        const Quad refined = orderQuadCorners(fit->corners, &previous_corners_);
+        auto homography = Homography::fromPointCorrespondences(refined, normalizedPaperCorners());
         if (homography.has_value()) {
-            previous_corners_ = fit->corners;
+            previous_corners_ = refined;
             previous_homography_ = homography;
             missed_frames_ = 0;
-            state.corners_image = fit->corners;
+            state.corners_image = refined;
             state.image_to_normalized = homography;
             state.confidence = fit->support;
             state.status = PaperStatus::Locked;
@@ -300,6 +283,10 @@ PaperState PaperTracker::update(const FramePacket& frame) {
             corner.x *= static_cast<float>(frame.width - 1);
             corner.y *= static_cast<float>(frame.height - 1);
         }
+        // Fixed corners are hand-entered; normalise their winding before trusting them.
+        if (quadSignedArea(corners) < 0.0) {
+            corners = orderQuadCorners(corners, nullptr);
+        }
         auto homography = Homography::fromPointCorrespondences(corners, normalizedPaperCorners());
         if (homography.has_value()) {
             state.corners_image = corners;
@@ -310,7 +297,27 @@ PaperState PaperTracker::update(const FramePacket& frame) {
         }
     }
 
-    const Detection detection = detectPaper(frame, config_);
+    // A confident locked quad is republished without re-running Otsu + morphology + contours on
+    // every frame: detection is only scheduled periodically, or when something is actually
+    // writing on the sheet (the quad then has to keep up with the hand).
+    ++frames_since_detection_;
+    const bool periodic_due = frames_since_detection_ >= std::max(1, config_.detection_interval_frames);
+    const bool high_confidence = has_last_detection_confidence_ && last_detection_confidence_ >= 0.90F;
+    if (high_confidence && !periodic_due) {
+        const bool stroke_in_progress =
+            pen_tip_normalized_.has_value() && pen_tip_normalized_->x >= -0.1F && pen_tip_normalized_->x <= 1.1F &&
+            pen_tip_normalized_->y >= -0.1F && pen_tip_normalized_->y <= 1.1F;
+        if (!stroke_in_progress) {
+            state.status = PaperStatus::Locked;
+            state.corners_image = previous_corners_;
+            state.image_to_normalized = previous_homography_;
+            state.confidence = std::min(1.0F, last_detection_confidence_ + 0.05F);
+            return state;
+        }
+    }
+
+    const Detection detection = detectPaper(frame, config_, has_previous_corners_ ? &previous_corners_ : nullptr);
+    frames_since_detection_ = 0;
     if (detection.area_fraction > 0.0) {
         Quad corners = detection.corners;
         if (has_previous_corners_ &&
@@ -332,7 +339,10 @@ PaperState PaperTracker::update(const FramePacket& frame) {
 
             state.corners_image = corners;
             state.image_to_normalized = homography;
-            state.confidence = detectionConfidence(detection);
+            const float detection_confidence = detectionConfidence(detection);
+            last_detection_confidence_ = detection_confidence;
+            has_last_detection_confidence_ = true;
+            state.confidence = detection_confidence;
             state.status = consecutive_detections_ >= config_.consecutive_detections_required ? PaperStatus::Locked
                                                                                              : PaperStatus::Detecting;
             if (state.status == PaperStatus::Locked) {
@@ -356,6 +366,9 @@ PaperState PaperTracker::update(const FramePacket& frame) {
     has_previous_corners_ = false;
     previous_homography_.reset();
     missed_frames_ = 0;
+    has_last_detection_confidence_ = false;
+    last_detection_confidence_ = 0.0F;
+    consecutive_detections_ = 0;
     state.status = PaperStatus::Lost;
     state.confidence = 0.0F;
     return state;

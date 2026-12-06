@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 #include "capture/synthetic_frame_source.hpp"
@@ -141,9 +144,6 @@ TEST(PaperTrackerTest, FixedCornersOverrideDetection) {
     EXPECT_NEAR(center.y, 0.5F, 0.02F);
 }
 
-}  // namespace
-
-namespace {
 
 FramePacket makeSheetFrame(std::uint64_t sequence, int shift_x, int shift_y, int occluder_size = 0) {
     constexpr int width = 640;
@@ -261,4 +261,116 @@ TEST(PaperPageDiffIntegrationTest, SheetMotionDuringTrackingGapDoesNotCommitAfte
         EXPECT_TRUE(update.events.empty());
     }
     EXPECT_TRUE(reacquired);
+}
+
+// Draws a light sheet on a dark background with the requested corners.
+FramePacket makeSyntheticSheet(std::uint64_t sequence, const Quad& corners_px) {
+    constexpr int width = 640;
+    constexpr int height = 480;
+    std::vector<std::byte> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height),
+                                  std::byte{38});
+    const auto inside = [&corners_px](float x, float y) {
+        int positive = 0;
+        int negative = 0;
+        for (std::size_t i = 0; i < corners_px.size(); ++i) {
+            const Point2f& a = corners_px[i];
+            const Point2f& b = corners_px[(i + 1) % corners_px.size()];
+            const float side = (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+            positive += side > 0.0F ? 1 : 0;
+            negative += side < 0.0F ? 1 : 0;
+        }
+        return positive == 0 || negative == 0;
+    };
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            if (inside(static_cast<float>(x), static_cast<float>(y))) {
+                pixels[static_cast<std::size_t>(y * width + x)] = std::byte{232};
+            }
+        }
+    }
+    return FramePacket::fromVector(sequence, static_cast<drawremake::TimestampNs>(sequence) * 33'333'333, width,
+                                   height, PixelFormat::Gray8, std::move(pixels));
+}
+
+Quad rotateAbout(const Quad& quad, float degrees, float cx, float cy) {
+    const float radians = degrees * 3.14159265358979323846F / 180.0F;
+    const float cosine = std::cos(radians);
+    const float sine = std::sin(radians);
+    Quad rotated{};
+    for (std::size_t i = 0; i < quad.size(); ++i) {
+        const float x = quad[i].x - cx;
+        const float y = quad[i].y - cy;
+        rotated[i] = {cx + x * cosine - y * sine, cy + x * sine + y * cosine};
+    }
+    return rotated;
+}
+
+float worstNormalizedError(const Homography& homography, const Quad& corners) {
+    float worst = 0.0F;
+    for (const auto& corner : corners) {
+        const Point2f mapped = homography.apply(corner);
+        worst = std::max(worst, std::hypot(mapped.x, mapped.y));
+    }
+    return worst;
+}
+
+
+TEST(PaperTrackerTest, RotatedSheetKeepsTopLeftAtThePhysicalTopLeft) {
+    const Quad upright{{{120.0F, 70.0F}, {520.0F, 70.0F}, {520.0F, 400.0F}, {120.0F, 400.0F}}};
+    for (const float degrees : {15.0F, 30.0F, 45.0F, 60.0F}) {
+        const Quad rotated = rotateAbout(upright, degrees, 120.0F, 70.0F);
+        PaperTracker tracker;
+        const auto state = tracker.update(makeSyntheticSheet(0, rotated));
+        ASSERT_TRUE(state.image_to_normalized.has_value()) << degrees;
+        EXPECT_NEAR(state.image_to_normalized->apply(rotated[0]).x, 0.0F, 0.06F)
+            << "degrees=" << degrees << " top-left x";
+        EXPECT_NEAR(state.image_to_normalized->apply(rotated[0]).y, 0.0F, 0.06F)
+            << "degrees=" << degrees << " top-left y";
+        EXPECT_NEAR(state.image_to_normalized->apply(rotated[2]).x, 1.0F, 0.06F)
+            << "degrees=" << degrees << " bottom-right x";
+        EXPECT_NEAR(state.image_to_normalized->apply(rotated[2]).y, 1.0F, 0.06F)
+            << "degrees=" << degrees << " bottom-right y";
+    }
+}
+
+TEST(PaperTrackerTest, CornerOrderStaysContinuousAcrossGradualRotation) {
+    PaperTrackerConfig config;
+    config.consecutive_detections_required = 1;
+    PaperTracker tracker(config);
+    const Quad upright{{{120.0F, 70.0F}, {520.0F, 70.0F}, {520.0F, 400.0F}, {120.0F, 400.0F}}};
+
+    Quad previous = upright;
+    for (int step = 0; step <= 12; ++step) {
+        const Quad rotated = rotateAbout(upright, static_cast<float>(step) * 10.0F, 320.0F, 240.0F);
+        const auto state = tracker.update(makeSyntheticSheet(static_cast<std::uint64_t>(step), rotated));
+        ASSERT_TRUE(state.image_to_normalized.has_value()) << "step " << step;
+        EXPECT_GT(drawremake::quadSignedArea(state.corners_image), 0.0) << "step " << step;
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            const float drift = std::hypot(state.corners_image[corner].x - previous[corner].x,
+                                           state.corners_image[corner].y - previous[corner].y);
+            EXPECT_LT(drift, 60.0F) << "step " << step << " corner " << corner;
+        }
+        EXPECT_LT(worstNormalizedError(*state.image_to_normalized, rotated), 0.10F) << "step " << step;
+        previous = state.corners_image;
+    }
+}
+
+TEST(PaperTrackerTest, CalibratedModeLocksTheOperatorOrientation) {
+    // Calibration states TL..BL explicitly; the refined quad must keep that orientation.
+    const Quad calibrated{{{100.0F, 60.0F}, {520.0F, 90.0F}, {540.0F, 420.0F}, {80.0F, 400.0F}}};
+    PaperTrackerConfig config;
+    config.calibrated_corners_normalized = Quad{{{calibrated[0].x / 639.0F, calibrated[0].y / 479.0F},
+                                                 {calibrated[1].x / 639.0F, calibrated[1].y / 479.0F},
+                                                 {calibrated[2].x / 639.0F, calibrated[2].y / 479.0F},
+                                                 {calibrated[3].x / 639.0F, calibrated[3].y / 479.0F}}};
+    PaperTracker tracker(config);
+
+    auto state = tracker.update(makeSyntheticSheet(0, calibrated));
+    ASSERT_EQ(state.status, PaperStatus::Locked);
+    for (int step = 1; step <= 5; ++step) {
+        state = tracker.update(makeSyntheticSheet(static_cast<std::uint64_t>(step), calibrated));
+        ASSERT_EQ(state.status, PaperStatus::Locked) << "step " << step;
+        const Point2f top_left = state.image_to_normalized->apply(state.corners_image[0]);
+        EXPECT_LT(std::hypot(top_left.x, top_left.y), 0.05F) << "step " << step;
+    }
 }
