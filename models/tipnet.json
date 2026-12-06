@@ -5,7 +5,7 @@
  "seed": 7,
  "iterations": 12000,
  "selected_step": 3500,
- "detection_score": 0.55,
+ "detection_score": 0.5,
  "annotations_sha256": {
   "WIN_20261205_19_22_38_Pro.mp4": "b63a54b6543fb4555175722038cb1617089011d41b1f5d4167d31406c8125d07",
   "WIN_20261205_21_05_33_Pro.mp4": "0cec4d6dcc297fc97e6fbc90f16daa5fefad9aebe002b6f62b5a6dde1bfb2d64",
@@ -25,14 +25,18 @@
    "median_px": 3.4171657036849954,
    "p90_px": 9.640475041965326,
    "within_15px": 75,
-   "found": 68,
-   "within_15px_when_found": 68,
+   "found": 70,
+   "within_15px_when_found": 70,
    "contact": {
     "tp": 57,
     "fn": 4,
     "fp": 2,
     "tn": 17
-   }
+   },
+   "usable_within_15px": 70,
+   "usable_recall": 0.8537,
+   "loss_rate": 0.1463,
+   "diagnostic_argmax_within_15px": 75
   },
   "WIN_20261205_19_22_38_Pro.mp4:val": {
    "visible": 26,
@@ -48,7 +52,11 @@
     "fn": 7,
     "fp": 2,
     "tn": 6
-   }
+   },
+   "usable_within_15px": 19,
+   "usable_recall": 0.7308,
+   "loss_rate": 0.2308,
+   "diagnostic_argmax_within_15px": 21
   },
   "WIN_20261205_19_22_38_Pro.mp4:test": {
    "visible": 32,
@@ -57,14 +65,18 @@
    "median_px": 3.6911989065395048,
    "p90_px": 190.11757283080115,
    "within_15px": 26,
-   "found": 21,
-   "within_15px_when_found": 21,
+   "found": 24,
+   "within_15px_when_found": 22,
    "contact": {
     "tp": 20,
     "fn": 0,
     "fp": 5,
     "tn": 2
-   }
+   },
+   "usable_within_15px": 22,
+   "usable_recall": 0.6875,
+   "loss_rate": 0.25,
+   "diagnostic_argmax_within_15px": 26
   },
   "WIN_20261205_21_05_33_Pro.mp4:test": {
    "visible": 39,
@@ -76,14 +88,18 @@
    "median_px": 3.561345939196851,
    "p90_px": 363.8266302556528,
    "within_15px": 33,
-   "found": 6,
-   "within_15px_when_found": 6,
+   "found": 13,
+   "within_15px_when_found": 11,
    "contact": {
     "tp": 8,
     "fn": 0,
     "fp": 1,
     "tn": 30
-   }
+   },
+   "usable_within_15px": 11,
+   "usable_recall": 0.2821,
+   "loss_rate": 0.6667,
+   "diagnostic_argmax_within_15px": 33
   },
   "pau_bic_phone.webm:train": {
    "visible": 8,
@@ -96,14 +112,18 @@
    "median_px": 18.232797598625332,
    "p90_px": 159.48477834689993,
    "within_15px": 4,
-   "found": 1,
-   "within_15px_when_found": 1,
+   "found": 3,
+   "within_15px_when_found": 2,
    "contact": {
     "tp": 3,
     "fn": 1,
     "fp": 1,
     "tn": 3
-   }
+   },
+   "usable_within_15px": 2,
+   "usable_recall": 0.25,
+   "loss_rate": 0.625,
+   "diagnostic_argmax_within_15px": 4
   },
   "pencil_spirograph.webm:train": {
    "visible": 6,
@@ -119,7 +139,11 @@
     "fn": 2,
     "fp": 0,
     "tn": 1
-   }
+   },
+   "usable_within_15px": 0,
+   "usable_recall": 0.0,
+   "loss_rate": 1.0,
+   "diagnostic_argmax_within_15px": 0
   },
   "peter_minuscule.webm:train": {
    "visible": 7,
@@ -130,14 +154,18 @@
    "median_px": 476.33738729678674,
    "p90_px": 675.223413562379,
    "within_15px": 0,
-   "found": 0,
+   "found": 1,
    "within_15px_when_found": 0,
    "contact": {
     "tp": 3,
     "fn": 4,
     "fp": 0,
     "tn": 0
-   }
+   },
+   "usable_within_15px": 0,
+   "usable_recall": 0.0,
+   "loss_rate": 0.8571,
+   "diagnostic_argmax_within_15px": 0
   }
  },
  "smoke_input_shapes": {
@@ -164,8 +192,8 @@
     "median_px": 3.4171657036849954,
     "p90_px": 9.640475041965326,
     "within_15px": 75,
-    "found": 68,
-    "within_15px_when_found": 68,
+    "found": 70,
+    "within_15px_when_found": 70,
     "contact": {
      "tp": 57,
      "fn": 4,
@@ -998,7 +1026,11 @@
       "x": 866.71,
       "y": 300.83
      }
-    ]
+    ],
+    "usable_within_15px": 70,
+    "usable_recall": 0.8537,
+    "loss_rate": 0.1463,
+    "diagnostic_argmax_within_15px": 75
    },
    "val": {
     "visible": 26,
@@ -1276,7 +1308,11 @@
       "x": 940.37,
       "y": 684.75
      }
-    ]
+    ],
+    "usable_within_15px": 19,
+    "usable_recall": 0.7308,
+    "loss_rate": 0.2308,
+    "diagnostic_argmax_within_15px": 21
    },
    "test": {
     "visible": 32,
@@ -1285,8 +1321,8 @@
     "median_px": 3.6911989065395048,
     "p90_px": 190.11757283080115,
     "within_15px": 26,
-    "found": 21,
-    "within_15px_when_found": 21,
+    "found": 24,
+    "within_15px_when_found": 22,
     "contact": {
      "tp": 20,
      "fn": 0,
@@ -1609,7 +1645,11 @@
       "x": 1051.85,
       "y": 676.97
      }
-    ]
+    ],
+    "usable_within_15px": 22,
+    "usable_recall": 0.6875,
+    "loss_rate": 0.25,
+    "diagnostic_argmax_within_15px": 26
    },
    "false_alarms": {
     "frames": 16,
@@ -1707,8 +1747,8 @@
     "median_px": 3.561345939196851,
     "p90_px": 363.8266302556528,
     "within_15px": 33,
-    "found": 6,
-    "within_15px_when_found": 6,
+    "found": 13,
+    "within_15px_when_found": 11,
     "contact": {
      "tp": 8,
      "fn": 0,
@@ -2120,7 +2160,11 @@
       "x": 1275.07,
       "y": 221.52
      }
-    ]
+    ],
+    "usable_within_15px": 11,
+    "usable_recall": 0.2821,
+    "loss_rate": 0.6667,
+    "diagnostic_argmax_within_15px": 33
    },
    "false_alarms": null,
    "exposure_probe": {
@@ -2241,8 +2285,8 @@
     "median_px": 18.232797598625332,
     "p90_px": 159.48477834689993,
     "within_15px": 4,
-    "found": 1,
-    "within_15px_when_found": 1,
+    "found": 3,
+    "within_15px_when_found": 2,
     "contact": {
      "tp": 3,
      "fn": 1,
@@ -2351,7 +2395,11 @@
       "contact_probability": 0.4373,
       "contact": "hover"
      }
-    ]
+    ],
+    "usable_within_15px": 2,
+    "usable_recall": 0.25,
+    "loss_rate": 0.625,
+    "diagnostic_argmax_within_15px": 4
    },
    "false_alarms": {
     "frames": 18,
@@ -2474,7 +2522,11 @@
       "x": 1112.15,
       "y": 721.46
      }
-    ]
+    ],
+    "usable_within_15px": 0,
+    "usable_recall": 0.0,
+    "loss_rate": 1.0,
+    "diagnostic_argmax_within_15px": 0
    },
    "false_alarms": null,
    "exposure_probe": null,
@@ -2495,7 +2547,7 @@
     "median_px": 476.33738729678674,
     "p90_px": 675.223413562379,
     "within_15px": 0,
-    "found": 0,
+    "found": 1,
     "within_15px_when_found": 0,
     "contact": {
      "tp": 3,
@@ -2581,7 +2633,11 @@
       "x": 496.16,
       "y": 184.46
      }
-    ]
+    ],
+    "usable_within_15px": 0,
+    "usable_recall": 0.0,
+    "loss_rate": 0.8571,
+    "diagnostic_argmax_within_15px": 0
    },
    "false_alarms": {
     "frames": 1,
@@ -2622,5 +2678,16 @@
     }
    }
   }
- }
+ },
+ "initial_checkpoint_provenance_status": "unknown",
+ "trained_clips": [
+  "WIN_20261205_19_22_38_Pro.mp4",
+  "WIN_20261205_21_38_14_Pro.mp4",
+  "pau_bic_phone.webm",
+  "pencil_spirograph.webm",
+  "peter_minuscule.webm"
+ ],
+ "holdout_clips": [
+  "WIN_20261205_21_05_33_Pro.mp4"
+ ]
 }

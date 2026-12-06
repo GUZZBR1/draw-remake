@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dataset as data  # noqa: E402
 from model import TipNet  # noqa: E402
 
-DETECTION_SCORE = 0.55  # evaluation operating point for declaring a tip visible
+DETECTION_SCORE = 0.50  # aligned with ModelPenTrackerConfig::min_score in C++ runtime
 
 
 class Stream(torch.utils.data.IterableDataset):
@@ -117,14 +117,20 @@ def score(model, clip, split, transform=None):
     return np.array(errors), np.array(scores), np.array(hidden), frames
 
 
-def summarize(errors, scores, hidden, frames=None):
+def summarize(errors, scores, hidden, frames=None, min_score=DETECTION_SCORE):
     out = {'visible': len(errors), 'hidden': len(hidden),
            'scores_hidden': [round(float(v), 3) for v in hidden]}
     if len(errors):
+        found = int((scores >= min_score).sum())
+        usable = int(((errors <= 15) & (scores >= min_score)).sum())
         out.update(median_px=float(np.median(errors)), p90_px=float(np.percentile(errors, 90)),
-                   within_15px=int((errors <= 15).sum()),
-                   found=int((scores >= DETECTION_SCORE).sum()),
-                   within_15px_when_found=int(((errors <= 15) & (scores >= DETECTION_SCORE)).sum()))
+                   usable_within_15px=usable,
+                   usable_recall=round(usable / len(errors), 4),
+                   loss_rate=round((len(errors) - found) / len(errors), 4),
+                   found=found,
+                   within_15px_when_found=usable,
+                   diagnostic_argmax_within_15px=int((errors <= 15).sum()),
+                   within_15px=int((errors <= 15).sum()))
     if frames is not None:
         labelled = [f for f in frames if f['visibility'] == 'visible' and f.get('contact') in ('touch', 'hover')]
         if labelled:
@@ -136,6 +142,33 @@ def summarize(errors, scores, hidden, frames=None):
             }
         out['frames'] = frames
     return out
+
+
+def selection_key(errors, scores, step, min_score=DETECTION_SCORE):
+    """Rank validation checkpoints by runtime-usable recall (score >= min_score and error <= 15px)."""
+    if not len(errors):
+        return (0, 0, 0.0, step)
+    usable = int(((errors <= 15) & (scores >= min_score)).sum())
+    found = int((scores >= min_score).sum())
+    return (usable, found, -float(np.median(errors)), step)
+
+
+def load_initial_checkpoint(path, holdout_names, allow_unknown_provenance=False):
+    """Load checkpoint state_dict and verify it never trained on any current holdout clip."""
+    payload = torch.load(path, map_location='cpu', weights_only=True)
+    if isinstance(payload, dict) and 'state_dict' in payload and 'provenance' in payload:
+        provenance = payload['provenance']
+        trained = set(provenance.get('trained_clips', []))
+        overlap = sorted(trained & set(holdout_names))
+        if overlap:
+            raise ValueError(f'checkpoint {path} contaminado: já treinou nos clips de holdout {overlap}')
+        return payload['state_dict'], 'verified', provenance
+    if not allow_unknown_provenance:
+        raise ValueError(
+            f'checkpoint {path} não tem manifesto de proveniência; '
+            'use --allow-unknown-provenance apenas se tiver certeza de que não contém clips de holdout'
+        )
+    return payload, 'unknown', None
 
 
 def false_alarms(model, clip):
@@ -206,7 +239,11 @@ def main():
     parser.add_argument('--output', default='models/tipnet.onnx')
     parser.add_argument('--iterations', type=int, default=6000)
     parser.add_argument('--seed', type=int, default=7)
-    parser.add_argument('--initial-checkpoint', help='TipNet state dict to fine-tune from')
+    parser.add_argument('--initial-checkpoint', help='TipNet checkpoint to fine-tune from')
+    parser.add_argument('--allow-unknown-provenance', action='store_true',
+                        help='explicitly allow loading a legacy checkpoint without provenance metadata')
+    parser.add_argument('--min-score', type=float, default=DETECTION_SCORE,
+                        help='runtime detection score threshold used for selection and reporting')
     parser.add_argument('--learning-rate', type=float, default=3e-3)
     args = parser.parse_args()
 
@@ -232,11 +269,14 @@ def main():
                                          pin_memory=(device.type == 'cuda'), persistent_workers=(num_workers > 0))
     model = TipNet()
     initial_checkpoint_sha256 = None
+    initial_provenance_status = 'none'
     if args.initial_checkpoint:
-        state = torch.load(args.initial_checkpoint, map_location='cpu', weights_only=True)
+        state, initial_provenance_status, _ = load_initial_checkpoint(
+            args.initial_checkpoint, args.holdout, allow_unknown_provenance=args.allow_unknown_provenance)
         model.load_state_dict(state)
         initial_checkpoint_sha256 = digest(args.initial_checkpoint)
-        print(f'initialized from checkpoint sha256={initial_checkpoint_sha256}', flush=True)
+        print(f'initialized from checkpoint sha256={initial_checkpoint_sha256} '
+              f'provenance={initial_provenance_status}', flush=True)
     model = model.to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate, weight_decay=1e-2)
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer, args.learning_rate, total_steps=args.iterations)
@@ -264,11 +304,11 @@ def main():
         schedule.step()
         if step % 500 == 0 or step == args.iterations:
             model.eval()
-            errors, _ = pooled_validation(model, clips)
-            # With no validation frames at all, the last step is the only defensible choice.
-            key = ((int((errors <= 15).sum()), -float(np.median(errors)), step) if len(errors) else (0, 0.0, step))
-            print(f'step {step} loss {loss.item():.3f} val within15={key[0]}/{len(errors)} '
-                  f'median={np.median(errors) if len(errors) else float("nan"):.1f}px', flush=True)
+            errors, val_scores = pooled_validation(model, clips)
+            key = selection_key(errors, val_scores, step, min_score=args.min_score)
+            print(f'step {step} loss {loss.item():.3f} val usable15={key[0]}/{len(errors)} '
+                  f'found={key[1]}/{len(errors)} median={np.median(errors) if len(errors) else float("nan"):.1f}px',
+                  flush=True)
             if best is None or key > best:
                 best, best_state = key, {k: v.clone() for k, v in model.state_dict().items()}
     model.load_state_dict(best_state)
@@ -281,7 +321,7 @@ def main():
         for split in ('train', 'val', 'test'):
             errors, scores, hidden, frames = score(model, clip, split)
             if len(errors) or len(hidden):
-                entry[split] = summarize(errors, scores, hidden, frames)
+                entry[split] = summarize(errors, scores, hidden, frames, min_score=args.min_score)
                 metrics[f'{clip.name}:{split}'] = {k: v for k, v in entry[split].items() if k != 'frames'}
         entry['false_alarms'] = false_alarms(model, clip)
         entry['exposure_probe'] = exposure_probe(model, clip)
@@ -290,7 +330,19 @@ def main():
                              'negative_frames': {'train': len(clip.negative_train_sequences),
                                                  'eval': len(clip.negative_eval_sequences)}, **entry}
 
-    torch.save(model.state_dict(), os.path.splitext(args.output)[0] + '.pt')
+    trained_clips = sorted(c.name for c in clips if not c.holdout)
+    holdout_clips = sorted(c.name for c in clips if c.holdout)
+    annotations_sha256 = {c.name: digest(a) for c, (_, a) in zip(clips, args.clip)}
+    torch.save({
+        'state_dict': model.state_dict(),
+        'provenance': {
+            'trained_clips': trained_clips,
+            'holdout_clips': holdout_clips,
+            'annotations_sha256': annotations_sha256,
+            'parent_checkpoint_sha256': initial_checkpoint_sha256,
+            'parent_provenance_status': initial_provenance_status,
+        },
+    }, os.path.splitext(args.output)[0] + '.pt')
     model_cpu = model.to('cpu').eval()
     torch.onnx.export(model_cpu, (torch.zeros(1, 3, 128, 128),), args.output, input_names=['image'],
                       output_names=['heat', 'offset', 'contact'], opset_version=18, dynamo=False,
@@ -299,9 +351,11 @@ def main():
                                     'offset': {2: 'out_h', 3: 'out_w'},
                                     'contact': {2: 'out_h', 3: 'out_w'}})
     manifest = {'model_sha256': digest(args.output), 'initial_checkpoint_sha256': initial_checkpoint_sha256,
+                'initial_checkpoint_provenance_status': initial_provenance_status,
+                'trained_clips': trained_clips, 'holdout_clips': holdout_clips,
                 'learning_rate': args.learning_rate, 'seed': args.seed, 'iterations': args.iterations,
-                'selected_step': best[2], 'detection_score': DETECTION_SCORE,
-                'annotations_sha256': {c.name: digest(a) for c, (_, a) in zip(clips, args.clip)},
+                'selected_step': best[3], 'detection_score': args.min_score,
+                'annotations_sha256': annotations_sha256,
                 'parameters': sum(p.numel() for p in model.parameters()), 'metrics': metrics,
                 'smoke_input_shapes': {'image': [1, 3, 128, 128]}, 'clips': report}
     with open(os.path.splitext(args.output)[0] + '.json', 'w', encoding='utf-8') as handle:

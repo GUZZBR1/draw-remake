@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Unit tests for checkpoint provenance (Issue #5) and runtime-aligned recall/selection (Issue #7)."""
+import argparse
+import importlib.util
+import json
+import statistics
+import sys
+import tempfile
+import types
+from pathlib import Path
+
+
+def install_stubs_if_missing():
+    """Allow testing pure provenance/selection/summarize logic even when torch/numpy/cv2 are absent."""
+    if 'numpy' not in sys.modules:
+        try:
+            import numpy  # noqa: F401
+        except ImportError:
+            np_mod = types.ModuleType('numpy')
+
+            class FakeArray(list):
+                def __le__(self, other):
+                    return FakeArray([x <= other for x in self])
+
+                def __ge__(self, other):
+                    return FakeArray([x >= other for x in self])
+
+                def __and__(self, other):
+                    return FakeArray([a and b for a, b in zip(self, other)])
+
+                def sum(self):
+                    return sum(int(bool(x)) for x in self)
+
+            np_mod.array = lambda xs: FakeArray(xs)
+            np_mod.median = lambda xs: float(statistics.median(xs))
+            np_mod.percentile = lambda xs, q: float(sorted(xs)[min(len(xs) - 1, int(round((q / 100.0) * (len(xs) - 1))))])
+            sys.modules['numpy'] = np_mod
+
+    if 'cv2' not in sys.modules:
+        try:
+            import cv2  # noqa: F401
+        except ImportError:
+            sys.modules['cv2'] = types.ModuleType('cv2')
+
+    if 'torch' not in sys.modules:
+        try:
+            import torch  # noqa: F401
+        except ImportError:
+            torch_mod = types.ModuleType('torch')
+            torch_mod.utils = types.SimpleNamespace(data=types.SimpleNamespace(IterableDataset=object))
+            torch_mod.no_grad = lambda: (lambda fn: fn)
+            torch_mod.load = lambda path, **kwargs: json.loads(Path(path).read_text(encoding='utf-8'))
+            torch_mod.save = lambda obj, path: Path(path).write_text(json.dumps(obj), encoding='utf-8')
+            nn_mod = types.ModuleType('torch.nn')
+            nn_mod.Module = object
+            torch_mod.nn = nn_mod
+            sys.modules['torch'] = torch_mod
+            sys.modules['torch.nn'] = nn_mod
+
+
+def load_module(path):
+    install_stubs_if_missing()
+    spec = importlib.util.spec_from_file_location('train_mod', path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_provenance_guard(train):
+    import numpy as np  # noqa: F401
+    import torch
+
+    with tempfile.TemporaryDirectory() as tmp:
+        clean_pt = Path(tmp) / 'clean.pt'
+        legacy_pt = Path(tmp) / 'legacy.pt'
+        state = {'w': [0.0]}
+        torch.save({'state_dict': state, 'provenance': {'trained_clips': ['clip_a.mp4'], 'holdout_clips': ['clip_b.mp4']}},
+                   clean_pt)
+        torch.save(state, legacy_pt)
+
+        loaded, status, prov = train.load_initial_checkpoint(str(clean_pt), ['clip_b.mp4'])
+        assert status == 'verified' and 'w' in loaded and prov['trained_clips'] == ['clip_a.mp4']
+
+        try:
+            train.load_initial_checkpoint(str(clean_pt), ['clip_a.mp4'])
+            raise AssertionError('expected ValueError on holdout contamination')
+        except ValueError as exc:
+            assert 'clip_a.mp4' in str(exc)
+
+        try:
+            train.load_initial_checkpoint(str(legacy_pt), ['clip_b.mp4'], allow_unknown_provenance=False)
+            raise AssertionError('expected ValueError on unknown provenance')
+        except ValueError as exc:
+            assert 'proveniência' in str(exc)
+
+        loaded, status, prov = train.load_initial_checkpoint(str(legacy_pt), ['clip_b.mp4'],
+                                                             allow_unknown_provenance=True)
+        assert status == 'unknown' and prov is None and 'w' in loaded
+
+
+def test_runtime_aligned_eval_and_selection(train):
+    import numpy as np
+
+    assert train.DETECTION_SCORE == 0.50
+
+    errors = np.array([2.0, 3.0, 4.0, 40.0])
+    scores = np.array([0.65, 0.45, 0.30, 0.55])
+    hidden = np.array([0.10])
+    summary = train.summarize(errors, scores, hidden, min_score=0.50)
+    assert summary['usable_within_15px'] == 1
+    assert summary['usable_recall'] == 0.25
+    assert summary['found'] == 2
+    assert summary['loss_rate'] == 0.5
+    assert summary['diagnostic_argmax_within_15px'] == 3
+
+    high_raw_low_conf = train.selection_key(np.array([2.0, 2.0, 2.0]), np.array([0.40, 0.40, 0.40]), step=1000)
+    high_usable = train.selection_key(np.array([4.0, 4.0, 30.0]), np.array([0.60, 0.60, 0.20]), step=500)
+    assert high_usable > high_raw_low_conf
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--train', required=True)
+    args = parser.parse_args()
+    train = load_module(args.train)
+    test_provenance_guard(train)
+    test_runtime_aligned_eval_and_selection(train)
+    print('train_integrity_test ok')
+
+
+if __name__ == '__main__':
+    main()

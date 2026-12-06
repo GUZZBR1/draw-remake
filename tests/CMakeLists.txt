@@ -64,6 +64,12 @@ add_test(
 )
 
 add_test(
+    NAME train_provenance_and_eval_unit
+    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/unit/train_integrity_test.py
+            --train ${CMAKE_CURRENT_SOURCE_DIR}/../tools/train/train.py
+)
+
+add_test(
     NAME annotation_coverage_unit
     COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/unit/annotation_coverage_test.py
             --module ${CMAKE_CURRENT_SOURCE_DIR}/../tools/annotate/coverage.py
