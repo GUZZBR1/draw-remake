@@ -97,6 +97,48 @@ def test_provenance_guard(train):
                                                              allow_unknown_provenance=True)
         assert status == 'unknown' and prov is None and 'w' in loaded
 
+        # Issue #12: child of unknown-provenance parent must remain unknown, never verified
+        child_unknown_pt = Path(tmp) / 'child_unknown.pt'
+        torch.save({
+            'state_dict': state,
+            'provenance': {
+                'trained_clips': ['clip_a.mp4'],
+                'trained_video_sha256': ['vid_a'],
+                'trained_annotations_sha256': ['ann_a'],
+                'parent_provenance_status': 'unknown',
+            },
+        }, child_unknown_pt)
+        try:
+            train.load_initial_checkpoint(str(child_unknown_pt), ['clip_b.mp4'], allow_unknown_provenance=False)
+            raise AssertionError('expected ValueError for child inheriting unknown provenance')
+        except ValueError as exc:
+            assert 'desconhecida' in str(exc)
+        _, status, _ = train.load_initial_checkpoint(str(child_unknown_pt), ['clip_b.mp4'],
+                                                     allow_unknown_provenance=True)
+        assert status == 'unknown'
+
+        # Issue #13: renamed holdout clip with same video_sha256 or annotations_sha256 must be rejected
+        hash_pt = Path(tmp) / 'hash.pt'
+        torch.save({
+            'state_dict': state,
+            'provenance': {
+                'trained_clips': ['orig.mp4'],
+                'trained_video_sha256': ['sha_vid_1'],
+                'trained_annotations_sha256': ['sha_ann_1'],
+                'parent_provenance_status': 'none',
+            },
+        }, hash_pt)
+        try:
+            train.load_initial_checkpoint(str(hash_pt), ['renamed.mp4'], holdout_video_sha256=['sha_vid_1'])
+            raise AssertionError('expected ValueError on video_sha256 overlap')
+        except ValueError as exc:
+            assert 'sha_vid_1' in str(exc)
+        try:
+            train.load_initial_checkpoint(str(hash_pt), ['renamed.mp4'], holdout_annotations_sha256=['sha_ann_1'])
+            raise AssertionError('expected ValueError on annotations_sha256 overlap')
+        except ValueError as exc:
+            assert 'sha_ann_1' in str(exc)
+
 
 def test_runtime_aligned_eval_and_selection(train):
     import numpy as np
@@ -116,6 +158,22 @@ def test_runtime_aligned_eval_and_selection(train):
     high_raw_low_conf = train.selection_key(np.array([2.0, 2.0, 2.0]), np.array([0.40, 0.40, 0.40]), step=1000)
     high_usable = train.selection_key(np.array([4.0, 4.0, 30.0]), np.array([0.60, 0.60, 0.20]), step=500)
     assert high_usable > high_raw_low_conf
+
+    # Issue #14: summarize_probe respects custom min_score
+    probe = train.summarize_probe([2.0, 3.0], [0.45, 0.70], min_score=0.40)
+    assert probe['found'] == 2
+    probe_strict = train.summarize_probe([2.0, 3.0], [0.45, 0.70], min_score=0.60)
+    assert probe_strict['found'] == 1
+
+    # Issue #15: validate_min_score rejects out-of-range and NaN
+    assert train.validate_min_score(0.0) == 0.0
+    assert train.validate_min_score(1.0) == 1.0
+    for bad in (-0.1, 1.5, float('nan'), float('inf')):
+        try:
+            train.validate_min_score(bad)
+            raise AssertionError(f'expected ValueError for min_score={bad}')
+        except ValueError:
+            pass
 
 
 def main():

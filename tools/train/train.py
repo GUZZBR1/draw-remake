@@ -153,15 +153,37 @@ def selection_key(errors, scores, step, min_score=DETECTION_SCORE):
     return (usable, found, -float(np.median(errors)), step)
 
 
-def load_initial_checkpoint(path, holdout_names, allow_unknown_provenance=False):
+def validate_min_score(value):
+    if not math.isfinite(value) or value < 0.0 or value > 1.0:
+        raise ValueError(f'--min-score deve estar em [0, 1] e ser finito, recebeu {value!r}')
+    return float(value)
+
+
+def load_initial_checkpoint(path, holdout_names, allow_unknown_provenance=False,
+                            holdout_video_sha256=(), holdout_annotations_sha256=()):
     """Load checkpoint state_dict and verify it never trained on any current holdout clip."""
     payload = torch.load(path, map_location='cpu', weights_only=True)
     if isinstance(payload, dict) and 'state_dict' in payload and 'provenance' in payload:
         provenance = payload['provenance']
-        trained = set(provenance.get('trained_clips', []))
-        overlap = sorted(trained & set(holdout_names))
-        if overlap:
-            raise ValueError(f'checkpoint {path} contaminado: já treinou nos clips de holdout {overlap}')
+        trained_names = set(provenance.get('trained_clips', []))
+        trained_vid = set(provenance.get('trained_video_sha256', []))
+        trained_ann = set(provenance.get('trained_annotations_sha256', []))
+        overlap_names = sorted(trained_names & set(holdout_names))
+        overlap_vid = sorted(trained_vid & set(holdout_video_sha256))
+        overlap_ann = sorted(trained_ann & set(holdout_annotations_sha256))
+        if overlap_names or overlap_vid or overlap_ann:
+            raise ValueError(
+                f'checkpoint {path} contaminado: sobreposição com holdout '
+                f'(clips={overlap_names}, video_sha256={overlap_vid}, annotations_sha256={overlap_ann})'
+            )
+        parent_status = provenance.get('parent_provenance_status', 'none')
+        if parent_status == 'unknown':
+            if not allow_unknown_provenance:
+                raise ValueError(
+                    f'checkpoint {path} herda proveniência desconhecida; '
+                    'use --allow-unknown-provenance apenas se tiver certeza de que não contém clips de holdout'
+                )
+            return payload['state_dict'], 'unknown', provenance
         return payload['state_dict'], 'verified', provenance
     if not allow_unknown_provenance:
         raise ValueError(
@@ -171,22 +193,22 @@ def load_initial_checkpoint(path, holdout_names, allow_unknown_provenance=False)
     return payload, 'unknown', None
 
 
-def false_alarms(model, clip):
+def false_alarms(model, clip, min_score=DETECTION_SCORE):
     """Scores on frames certified to hold no instrument: any score above the threshold is a ghost tip."""
     values = [detect(model, crop_of(clip, i)[0])[0] for i in clip.negative_eval_sequences]
     if not values:
         return None
     return {'frames': len(values), 'max_score': round(max(values), 3),
-            'above_threshold': int(sum(v >= DETECTION_SCORE for v in values))}
+            'above_threshold': int(sum(v >= min_score for v in values))}
 
 
-def summarize_probe(errors, scores):
+def summarize_probe(errors, scores, min_score=DETECTION_SCORE):
     errors, scores = np.array(errors), np.array(scores)
     return {'samples': len(errors), 'within_15px': int((errors <= 15).sum()),
-            'median_px': float(np.median(errors)), 'found': int((scores >= DETECTION_SCORE).sum())}
+            'median_px': float(np.median(errors)), 'found': int((scores >= min_score).sum())}
 
 
-def synthetic_probe(model, clip, count=48, seed=11):
+def synthetic_probe(model, clip, count=48, seed=11, min_score=DETECTION_SCORE):
     """Exact-truth check on pen-free backgrounds, with the same synthetic geometry in every exposure."""
     if not clip.negatives('eval'):
         return None
@@ -204,11 +226,11 @@ def synthetic_probe(model, clip, count=48, seed=11):
             value, x, y, _ = detect(model, image)
             errors.append(math.dist((x, y), target) / data.SCALE)
             scores.append(value)
-        probes[name] = summarize_probe(errors, scores)
+        probes[name] = summarize_probe(errors, scores, min_score=min_score)
     return probes
 
 
-def exposure_probe(model, clip, gains=(0.2, 0.5, 1.0, 1.4)):
+def exposure_probe(model, clip, gains=(0.2, 0.5, 1.0, 1.4), min_score=DETECTION_SCORE):
     """Real annotated tips under controlled gain; isolates exposure from ink/pose variation."""
     out = {}
     for gain in gains:
@@ -216,7 +238,7 @@ def exposure_probe(model, clip, gains=(0.2, 0.5, 1.0, 1.4)):
             return np.clip(image.astype(np.float32) * gain, 0, 255).astype(np.uint8)
         errors, scores, hidden, _ = score(model, clip, 'test', transform=transform)
         if len(errors):
-            out[f'gain_{gain:g}'] = summarize(errors, scores, hidden)
+            out[f'gain_{gain:g}'] = summarize(errors, scores, hidden, min_score=min_score)
     return out or None
 
 
@@ -246,6 +268,7 @@ def main():
                         help='runtime detection score threshold used for selection and reporting')
     parser.add_argument('--learning-rate', type=float, default=3e-3)
     args = parser.parse_args()
+    validate_min_score(args.min_score)
 
     basenames = [os.path.basename(video) for video, _ in args.clip]
     duplicated = sorted({name for name in basenames if basenames.count(name) > 1})
@@ -270,9 +293,15 @@ def main():
     model = TipNet()
     initial_checkpoint_sha256 = None
     initial_provenance_status = 'none'
+    parent_provenance = None
+    video_sha256_by_clip = {c.name: digest(v) for c, (v, _) in zip(clips, args.clip)}
+    annotations_sha256_by_clip = {c.name: digest(a) for c, (_, a) in zip(clips, args.clip)}
     if args.initial_checkpoint:
-        state, initial_provenance_status, _ = load_initial_checkpoint(
-            args.initial_checkpoint, args.holdout, allow_unknown_provenance=args.allow_unknown_provenance)
+        holdout_vids = [video_sha256_by_clip[c.name] for c in clips if c.holdout]
+        holdout_anns = [annotations_sha256_by_clip[c.name] for c in clips if c.holdout]
+        state, initial_provenance_status, parent_provenance = load_initial_checkpoint(
+            args.initial_checkpoint, args.holdout, allow_unknown_provenance=args.allow_unknown_provenance,
+            holdout_video_sha256=holdout_vids, holdout_annotations_sha256=holdout_anns)
         model.load_state_dict(state)
         initial_checkpoint_sha256 = digest(args.initial_checkpoint)
         print(f'initialized from checkpoint sha256={initial_checkpoint_sha256} '
@@ -323,20 +352,27 @@ def main():
             if len(errors) or len(hidden):
                 entry[split] = summarize(errors, scores, hidden, frames, min_score=args.min_score)
                 metrics[f'{clip.name}:{split}'] = {k: v for k, v in entry[split].items() if k != 'frames'}
-        entry['false_alarms'] = false_alarms(model, clip)
-        entry['exposure_probe'] = exposure_probe(model, clip)
-        entry['synthetic_probe'] = synthetic_probe(model, clip)
+        entry['false_alarms'] = false_alarms(model, clip, min_score=args.min_score)
+        entry['exposure_probe'] = exposure_probe(model, clip, min_score=args.min_score)
+        entry['synthetic_probe'] = synthetic_probe(model, clip, min_score=args.min_score)
         report[clip.name] = {'holdout': clip.holdout,
                              'negative_frames': {'train': len(clip.negative_train_sequences),
                                                  'eval': len(clip.negative_eval_sequences)}, **entry}
 
-    trained_clips = sorted(c.name for c in clips if not c.holdout)
+    parent_trained = set((parent_provenance or {}).get('trained_clips', []))
+    parent_vid = set((parent_provenance or {}).get('trained_video_sha256', []))
+    parent_ann = set((parent_provenance or {}).get('trained_annotations_sha256', []))
+    trained_clips = sorted(parent_trained | {c.name for c in clips if not c.holdout})
+    trained_video_sha256 = sorted(parent_vid | {video_sha256_by_clip[c.name] for c in clips if not c.holdout})
+    trained_annotations_sha256 = sorted(parent_ann | {annotations_sha256_by_clip[c.name] for c in clips if not c.holdout})
     holdout_clips = sorted(c.name for c in clips if c.holdout)
-    annotations_sha256 = {c.name: digest(a) for c, (_, a) in zip(clips, args.clip)}
+    annotations_sha256 = annotations_sha256_by_clip
     torch.save({
         'state_dict': model.state_dict(),
         'provenance': {
             'trained_clips': trained_clips,
+            'trained_video_sha256': trained_video_sha256,
+            'trained_annotations_sha256': trained_annotations_sha256,
             'holdout_clips': holdout_clips,
             'annotations_sha256': annotations_sha256,
             'parent_checkpoint_sha256': initial_checkpoint_sha256,
