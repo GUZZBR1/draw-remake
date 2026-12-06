@@ -90,8 +90,6 @@ TEST(InkTrailContactEvidenceTest, ReferenceHistoryDoesNotGrowPerFrame) {
     // fresh frame-sized buffer per call. Behaviour is checked by feeding the same geometry many
     // times and confirming the score stays stable instead of drifting as history churns.
     drawremake::SyntheticSceneSpec spec;
-    spec.width = 320;
-    spec.height = 240;
     spec.frame_count = 60;
     spec.pen_enabled = true;
     spec.pen_contact_enabled = true;
@@ -168,6 +166,52 @@ TEST(InkTrailContactEvidenceTest, IgnoresPreexistingDarkMarksBehindHoveringPen) 
     const auto result = replayEvidence(false, true);
     EXPECT_TRUE(result.visible);
     EXPECT_LT(result.last_score, 0.55F);
+}
+
+TEST(InkTrailContactEvidenceTest, FrameWithoutAPenCannotReportInkFromHistory) {
+    // Review finding 3 assumed the reference ring ages across a pen-loss gap, so ink deposited
+    // after the gap would be compared against a pre-gap baseline. Measured on the synthetic
+    // sequence, the ring is not what protects the score: every frame that samples ink needs a
+    // pen direction, and losing the pen clears it (see the !has_direction_ early return), so the
+    // first post-gap frame reports zero regardless of the ring's contents. Clearing the ring is
+    // still correct housekeeping, but the invariant that must hold either way is the one below:
+    // a frame with no pen never reports ink.
+    SyntheticSceneSpec spec;
+    spec.frame_count = 8;
+    spec.pen_enabled = true;
+    spec.pen_contact_enabled = true;
+    spec.ink_enabled = true;
+    SyntheticFrameSource source(spec);
+    PaperTracker paper_tracker;
+    PenTrackerConfig pen_config;
+    pen_config.assisted_tip_normalized = spec.pen_start_normalized;
+    PenTracker pen_tracker(pen_config);
+    InkTrailContactEvidenceExtractor extractor;
+
+    std::uint64_t sequence = 0;
+    float last_score = 0.0F;
+    while (const auto frame = source.next()) {
+        const auto paper = paper_tracker.update(*frame);
+        const auto pen = pen_tracker.update(*frame, paper);
+        last_score = extractor.extract(*frame, pen).new_ink_score;
+        sequence = frame->sequence;
+    }
+    ASSERT_GT(last_score, 0.30F) << "the drawing run should have produced ink evidence";
+
+    // The pen is gone: not visible, and it cannot have a tip. No history may turn that into ink.
+    SyntheticSceneSpec hidden_spec;
+    hidden_spec.frame_count = 1;
+    hidden_spec.pen_enabled = false;
+    SyntheticFrameSource hidden_source(hidden_spec);
+    const auto hidden = hidden_source.next();
+    ASSERT_TRUE(hidden.has_value());
+    const auto hidden_paper = paper_tracker.update(*hidden);
+    const auto hidden_pen = pen_tracker.update(*hidden, hidden_paper);
+    ASSERT_FALSE(hidden_pen.tip_visible) << "sequence " << sequence;
+    const auto during_gap = extractor.extract(*hidden, hidden_pen);
+    EXPECT_FALSE(during_gap.pen_visible);
+    EXPECT_FLOAT_EQ(during_gap.new_ink_score, 0.0F);
+    EXPECT_FLOAT_EQ(during_gap.evidence_confidence, 0.0F);
 }
 
 }  // namespace

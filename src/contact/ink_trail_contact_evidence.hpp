@@ -44,6 +44,12 @@ private:
 
     [[nodiscard]] const GrayHistoryEntry* oldestReference(int width, int height) const;
     void pushReference(const unsigned char* data, std::size_t row_bytes, int width, int height);
+    // Drops every stored reference, used when the pen is not visible for a whole frame. The ink
+    // score cannot be produced while the pen is lost anyway (no tip means no direction, and the
+    // measurement needs one), so this is housekeeping rather than a score fix: it stops the ring
+    // from carrying references recorded before a gap into a comparison after it, where they would
+    // describe a stroke that is no longer being observed.
+    void clearReferences();
 
     InkTrailEvidenceConfig config_;
     std::optional<Point2f> previous_tip_image_;

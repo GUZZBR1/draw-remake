@@ -23,6 +23,110 @@ Quad normalizedPaperCorners() {
     return {{{0.0F, 0.0F}, {1.0F, 0.0F}, {1.0F, 1.0F}, {0.0F, 1.0F}}};
 }
 
+// True when a contour essentially traces the frame border. This is the signature of a
+// segmentation failure - thresholding a featureless frame yields the whole image - as opposed to a
+// real sheet that merely fills the picture: a sheet against the edges still has corners and long
+// sides that live strictly inside the border.
+//
+// Measured on the contour itself rather than on the candidate area on purpose: an area ceiling
+// cannot tell "the frame" from "a sheet framed tightly", and rejecting by area used to make the
+// common close-up framing produce no homography at all.
+// Mean angle each corner has to travel around the quad centre, signed and wrapped to (-pi, pi],
+// so a small rotation is measured as a small number instead of jumping by 2*pi at the seam.
+double quadRotationBetween(const Quad& from, const Quad& to) {
+    Point2f from_centre{0.0F, 0.0F};
+    Point2f to_centre{0.0F, 0.0F};
+    for (std::size_t index = 0; index < from.size(); ++index) {
+        from_centre.x += from[index].x / static_cast<float>(from.size());
+        from_centre.y += from[index].y / static_cast<float>(from.size());
+        to_centre.x += to[index].x / static_cast<float>(to.size());
+        to_centre.y += to[index].y / static_cast<float>(to.size());
+    }
+    double total = 0.0;
+    for (std::size_t index = 0; index < from.size(); ++index) {
+        const double from_angle =
+            std::atan2(static_cast<double>(from[index].y - from_centre.y), static_cast<double>(from[index].x - from_centre.x));
+        const double to_angle =
+            std::atan2(static_cast<double>(to[index].y - to_centre.y), static_cast<double>(to[index].x - to_centre.x));
+        total += std::remainder(to_angle - from_angle, 2.0 * 3.14159265358979323846);
+    }
+    return total / static_cast<double>(from.size());
+}
+
+// Rotates a quad about its own centre, keeping corner indices attached to the same physical
+// corners. Used to hand detection a reference that is still valid after free rotation, rather
+// than the stale pre-rotation positions.
+Quad rotateQuadAboutCentre(const Quad& quad, const double radians) {
+    Point2f centre{0.0F, 0.0F};
+    for (const auto& point : quad) {
+        centre.x += point.x / static_cast<float>(quad.size());
+        centre.y += point.y / static_cast<float>(quad.size());
+    }
+    const double cosine = std::cos(radians);
+    const double sine = std::sin(radians);
+    Quad rotated{};
+    for (std::size_t index = 0; index < quad.size(); ++index) {
+        const double dx = static_cast<double>(quad[index].x - centre.x);
+        const double dy = static_cast<double>(quad[index].y - centre.y);
+        rotated[index] = {static_cast<float>(static_cast<double>(centre.x) + dx * cosine - dy * sine),
+                          static_cast<float>(static_cast<double>(centre.y) + dx * sine + dy * cosine)};
+    }
+    return rotated;
+}
+
+bool coincidesWithFrameBorder(const std::vector<cv::Point>& contour,
+                              const int width,
+                              const int height,
+                              const PaperTrackerConfig& config) {
+    if (width <= 0 || height <= 0 || contour.size() < 3) {
+        return false;
+    }
+    // Small on purpose: the band only has to be wide enough to catch a contour that literally
+    // traces the frame. A wide band would also swallow a real sheet framed close to the edges,
+    // which is exactly the framing this criterion exists to keep alive. Inside std::max both
+    // operands must share a type (a mixed float/double call returns a reference to a temporary).
+    const float margin_px = std::max(0.0F, config.frame_border_margin_px);
+    const double margin = std::max(1.0, static_cast<double>(margin_px));
+    const double left = margin;
+    const double top = margin;
+    const double right = static_cast<double>(width - 1) - margin;
+    const double bottom = static_cast<double>(height - 1) - margin;
+
+    const auto on_border = [left, top, right, bottom](const cv::Point& point) {
+        const double x = static_cast<double>(point.x);
+        const double y = static_cast<double>(point.y);
+        return x <= left || x >= right || y <= top || y >= bottom;
+    };
+
+    double total_length = 0.0;
+    double border_length = 0.0;
+    for (std::size_t index = 0; index < contour.size(); ++index) {
+        const cv::Point& a = contour[index];
+        const cv::Point& b = contour[(index + 1) % contour.size()];
+        const double length = std::hypot(static_cast<double>(b.x - a.x), static_cast<double>(b.y - a.y));
+        if (length <= 0.0) {
+            continue;
+        }
+        total_length += length;
+        // Sample the segment rather than only its endpoints: the frame outline is frequently
+        // delivered as a handful of long chords, so endpoint-only tests would undercount.
+        constexpr int kSegmentSamples = 8;
+        int border_samples = 0;
+        for (int sample = 0; sample < kSegmentSamples; ++sample) {
+            const double t = static_cast<double>(sample) / static_cast<double>(kSegmentSamples - 1);
+            const cv::Point point{static_cast<int>(std::lround(static_cast<double>(a.x) + t * static_cast<double>(b.x - a.x))),
+                                  static_cast<int>(std::lround(static_cast<double>(a.y) + t * static_cast<double>(b.y - a.y)))};
+            border_samples += on_border(point) ? 1 : 0;
+        }
+        border_length += length * static_cast<double>(border_samples) / static_cast<double>(kSegmentSamples);
+    }
+
+    if (total_length <= 0.0) {
+        return false;
+    }
+    return border_length / total_length >= static_cast<double>(config.frame_border_perimeter_fraction);
+}
+
 // Corner identity is continuous, not heuristic: the previous frame's corners anchor the winding
 // so a sheet rotated away from the camera diagonal never silently swaps TL/TR/BR/BL.
 Quad orderCorners(const std::vector<cv::Point2f>& input, const Quad* identity_hint) {
@@ -47,7 +151,9 @@ float meanCornerDistance(const Quad& a, const Quad& b) {
 std::vector<cv::Point2f> largestContourRectangle(const std::vector<std::vector<cv::Point>>& contours,
                                                  const double minimum_area,
                                                  double& largest_valid_area,
-                                                 double& solidity) {
+                                                 double& solidity,
+                                                 const std::vector<cv::Point>*& source) {
+    source = nullptr;
     const std::vector<cv::Point>* largest = nullptr;
     double largest_area = 0.0;
     for (const auto& contour : contours) {
@@ -76,6 +182,7 @@ std::vector<cv::Point2f> largestContourRectangle(const std::vector<std::vector<c
     const double hull_area = hull.empty() ? largest_area : cv::contourArea(hull);
     solidity = hull_area > 0.0 ? std::clamp(largest_area / hull_area, 0.0, 1.0) : 0.0;
     largest_valid_area = largest_area;
+    source = largest;
     return points;
 }
 
@@ -154,12 +261,10 @@ Detection detectPaper(const FramePacket& frame,
             const double hull_area = hull.empty() ? area : cv::contourArea(hull);
             const double contour_solidity = hull_area > 0.0 ? std::clamp(area / hull_area, 0.0, 1.0) : 0.0;
 
-            // A full-frame contour is a segmentation failure, not a sheet: on a featureless frame
-            // Otsu splits the whole image and `minAreaRect`/`approxPolyDP` happily describe the
-            // frame itself. Accepting that as a corner quad is what let a lost tracker keep
-            // re-locking onto nothing.
-            const double fraction = area / frame_area;
-            if (fraction > config.max_area_fraction) {
+            // Reject contours that trace the frame border: that is a segmentation failure (Otsu
+            // on a featureless frame describes the whole image), never a sheet. Deliberately not
+            // an area ceiling - a real sheet framed tightly against the edges is large too.
+            if (coincidesWithFrameBorder(contour, processing.cols, processing.rows, config)) {
                 continue;
             }
 
@@ -175,11 +280,13 @@ Detection detectPaper(const FramePacket& frame,
 
     bool rectangle_fallback = false;
     if (best_corners.empty()) {
+        const std::vector<cv::Point>* fallback_source = nullptr;
         double fallback_area = 0.0;
         double fallback_solidity = 0.0;
-        best_corners = largestContourRectangle(contours, minimum_area, fallback_area, fallback_solidity);
-        // Same rejection for the rotated-rectangle path: never let the frame itself become the sheet.
-        if (fallback_area / frame_area > config.max_area_fraction) {
+        best_corners = largestContourRectangle(contours, minimum_area, fallback_area, fallback_solidity, fallback_source);
+        // Same criterion as the quad path: the frame itself must never become the sheet.
+        if (fallback_source != nullptr &&
+            coincidesWithFrameBorder(*fallback_source, processing.cols, processing.rows, config)) {
             best_corners.clear();
         }
         best_area = fallback_area;
@@ -191,7 +298,20 @@ Detection detectPaper(const FramePacket& frame,
         return result;
     }
 
-    Quad ordered = orderCorners(best_corners, identity_hint);
+    std::optional<Quad> scaled_hint;
+    if (identity_hint != nullptr) {
+        Quad hint = *identity_hint;
+        for (auto& corner : hint) {
+            corner.x = static_cast<float>(static_cast<double>(corner.x) * scale);
+            corner.y = static_cast<float>(static_cast<double>(corner.y) * scale);
+        }
+        scaled_hint = hint;
+    }
+    // The hint arrives in ORIGINAL frame coordinates while detection runs on the resized image.
+    // Passing it straight through made the sort anchors and the smoothing blend mix two coordinate
+    // systems whenever detection_width scaled the frame - the corners were then wrong by the scale
+    // factor, which is what silently broke edge tracking on every frame larger than 480 px wide.
+    Quad ordered = orderCorners(best_corners, scaled_hint.has_value() ? &*scaled_hint : nullptr);
     const double inverse_scale = 1.0 / scale;
     for (auto& corner : ordered) {
         corner.x = static_cast<float>(static_cast<double>(corner.x) * inverse_scale);
@@ -331,6 +451,29 @@ PaperState PaperTracker::update(const FramePacket& frame) {
                                  last_detection_confidence_ >= 0.90F && missed_frames_ == 0 &&
                                  previous_homography_.has_value();
     if (high_confidence && !periodic_due) {
+        // Republishing the previous quad verbatim used to mean the published corners froze for
+        // the whole detection interval: measured drift reached half the sheet (~212 px on a
+        // 440 px sheet turning 10 deg/frame) while the state still reported `locked` with
+        // confidence 1.0. Follow the four edges every frame instead - it costs a perimeter walk,
+        // not a segmentation - and fall back to the stored quad only when the edges are not
+        // confidently visible. Rotation is accumulated so detection keeps its identity anchor.
+        if (previous_homography_.has_value()) {
+            const auto followed = trackQuadEdges(frame, previous_corners_, config_.edge_tracking);
+            if (followed.has_value()) {
+                const Quad refined = orderQuadCorners(followed->corners, &previous_corners_);
+                auto homography = Homography::fromPointCorrespondences(refined, normalizedPaperCorners());
+                if (homography.has_value()) {
+                    tracked_rotation_since_detection_ += quadRotationBetween(previous_corners_, refined);
+                    previous_corners_ = refined;
+                    previous_homography_ = homography;
+                    state.status = PaperStatus::Locked;
+                    state.corners_image = refined;
+                    state.image_to_normalized = homography;
+                    state.confidence = std::min(1.0F, last_detection_confidence_ + 0.05F);
+                    return state;
+                }
+            }
+        }
         const bool stroke_in_progress =
             pen_tip_normalized_.has_value() && pen_tip_normalized_->x >= -0.1F && pen_tip_normalized_->x <= 1.1F &&
             pen_tip_normalized_->y >= -0.1F && pen_tip_normalized_->y <= 1.1F;
@@ -343,7 +486,18 @@ PaperState PaperTracker::update(const FramePacket& frame) {
         }
     }
 
-    const Detection detection = detectPaper(frame, config_, has_previous_corners_ ? &previous_corners_ : nullptr);
+    // Hand detection a reference that accounts for the rotation accumulated since the last full
+    // detection. On a near-square sheet the corner whose old position is nearest is not the same
+    // physical corner once the sheet has turned past ~45 degrees, so anchoring on the stale
+    // positions silently permutes TF/TR/BR/BL and every exported address is rotated from then on.
+    std::optional<Quad> identity_hint;
+    if (has_previous_corners_) {
+        identity_hint = std::abs(tracked_rotation_since_detection_) > 1.0e-4
+                            ? rotateQuadAboutCentre(previous_corners_, tracked_rotation_since_detection_)
+                            : previous_corners_;
+    }
+    const Detection detection = detectPaper(frame, config_, identity_hint.has_value() ? &*identity_hint : nullptr);
+    tracked_rotation_since_detection_ = 0.0;
     frames_since_detection_ = 0;
     if (detection.area_fraction > 0.0) {
         Quad corners = detection.corners;

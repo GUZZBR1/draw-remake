@@ -195,7 +195,6 @@ Quad shifted(Quad quad, float dx, float dy) {
     return quad;
 }
 
-}  // namespace
 
 TEST(PaperEdgeTrackingTest, RefinesRoughCalibrationAndFollowsMotion) {
     auto tracker = makeCalibratedTracker();
@@ -416,3 +415,121 @@ TEST(PaperTrackerTest, CalibratedModeLocksTheOperatorOrientation) {
         EXPECT_LT(std::hypot(top_left.x, top_left.y), 0.05F) << "step " << step;
     }
 }
+// --- close-up framing (review item: automatic detection disappeared when the sheet filled
+// the frame) ---------------------------------------------------------------------------------
+//
+// A sheet framed against the edges of the picture is the normal way to film a page. It must
+// still yield a homography, while a segmentation failure that produces the frame outline
+// itself must not.
+
+TEST(PaperTrackerTest, SheetFillingTheFrameStillProducesAHomography) {
+    // Corners at (7,10)-(632,469) cover 93.4% of a 640x480 frame with all four corners visible.
+    const Quad tight{{{7.0F, 10.0F}, {632.0F, 10.0F}, {632.0F, 469.0F}, {7.0F, 469.0F}}};
+    PaperTracker tracker;
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 6; ++sequence) {
+        state = tracker.update(makeSyntheticSheet(sequence, tight));
+    }
+    ASSERT_TRUE(state.image_to_normalized.has_value()) << "a tightly framed sheet must still be tracked";
+    EXPECT_EQ(state.status, PaperStatus::Locked);
+    const Point2f origin = state.image_to_normalized->apply(tight[0]);
+    EXPECT_NEAR(origin.x, 0.0F, 0.06F);
+    EXPECT_NEAR(origin.y, 0.0F, 0.06F);
+}
+
+TEST(PaperTrackerTest, ContourMatchingTheFrameOutlineIsRejected) {
+    // The thresholded mask covers the whole image, which is what segmenting a featureless frame
+    // produces. Accepting the frame border as a corner quad is what let a lost tracker re-lock
+    // onto nothing; it must stay rejected even though it is a perfect quadrilateral.
+    const Quad whole{{{0.0F, 0.0F}, {639.0F, 0.0F}, {639.0F, 479.0F}, {0.0F, 479.0F}}};
+    PaperTracker tracker;
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+        state = tracker.update(makeSyntheticSheet(sequence, whole));
+    }
+    EXPECT_FALSE(state.image_to_normalized.has_value()) << "the frame outline is not a sheet";
+    EXPECT_EQ(state.status, PaperStatus::Lost);
+}
+
+// --- edge tracking must actually follow motion (review item: a corner is silently re-labelled
+// when the notebook is turned between two full detections) ----------------------------------
+
+TEST(PaperTrackerTest, FollowsRotationBetweenDetectionsInsteadOfFreezing) {
+    // A near-square sheet rotated 10 degrees per frame. Before this was fixed the published quad
+    // stayed frozen for the whole detection interval - the error reached half the sheet (~212 px
+    // on a 440 px side) while the state still reported `locked` with confidence 1.0.
+    PaperTrackerConfig config;
+    config.consecutive_detections_required = 3;
+    config.detection_interval_frames = 5;
+    PaperTracker tracker(config);
+
+    // The fixture frames are 640x480, so the sheet has to survive rotation inside it: a 300x220
+    // sheet centred at (320,235) has a half-diagonal of ~186 px, comfortably within 240 px.
+    const Quad upright{{{170.0F, 125.0F}, {470.0F, 125.0F}, {470.0F, 345.0F}, {170.0F, 345.0F}}};
+
+    std::uint64_t sequence = 0;
+    const Quad start = rotateAbout(upright, -30.0F, 320.0F, 235.0F);
+    for (int step = 0; step < 10; ++step) {
+        (void)tracker.update(makeSyntheticSheet(sequence++, start));
+    }
+
+    for (int step = 1; step <= 12; ++step) {
+        const Quad truth = rotateAbout(upright, -30.0F + 10.0F * static_cast<float>(step), 320.0F, 235.0F);
+        const auto state = tracker.update(makeSyntheticSheet(sequence++, truth));
+        ASSERT_TRUE(state.image_to_normalized.has_value()) << "step " << step;
+        // Published corners must keep up with the sheet, frame by frame.
+        for (std::size_t corner = 0; corner < 4; ++corner) {
+            const float error = std::hypot(state.corners_image[corner].x - truth[corner].x,
+                                           state.corners_image[corner].y - truth[corner].y);
+            EXPECT_LT(error, 25.0F) << "step " << step << " corner " << corner;
+        }
+    }
+}
+
+TEST(PaperTrackerTest, CornerIdentitySurvivesTurningTheNotebook) {
+    // Corner identity is anchored on the quad from the last FULL detection. On a square sheet a
+    // rotation of more than ~45 degrees since that reference makes the neighbouring corner the
+    // nearest one, which used to permute TL/TR/BR/BL and silently rotate every exported address.
+    // Sweeping several whole detection intervals covers the phases where that ambiguity lands.
+    // The fixture frames are 640x480, so the sheet has to survive rotation inside it: a 300x220
+    // sheet centred at (320,235) has a half-diagonal of ~186 px, comfortably within 240 px.
+    const Quad upright{{{170.0F, 125.0F}, {470.0F, 125.0F}, {470.0F, 345.0F}, {170.0F, 345.0F}}};
+
+    for (int phase = 0; phase <= 5; ++phase) {
+        PaperTrackerConfig config;
+        config.consecutive_detections_required = 3;
+        config.detection_interval_frames = 5;
+        PaperTracker tracker(config);
+        std::uint64_t sequence = 0;
+
+        const Quad start = rotateAbout(upright, -30.0F, 320.0F, 235.0F);
+        for (int index = 0; index < 10 + phase; ++index) {
+            (void)tracker.update(makeSyntheticSheet(sequence++, start));
+        }
+
+        for (int step = 1; step <= 12; ++step) {
+            const Quad truth = rotateAbout(upright, -30.0F + 10.0F * static_cast<float>(step), 320.0F, 235.0F);
+            const auto state = tracker.update(makeSyntheticSheet(sequence++, truth));
+            ASSERT_TRUE(state.image_to_normalized.has_value()) << "phase " << phase << " step " << step;
+            // rotateAbout keeps index correspondence, so corner i of `truth` IS physical corner i.
+            // Match by value and require the published corner to be nearest its own physical one.
+            for (std::size_t corner = 0; corner < 4; ++corner) {
+                std::size_t nearest = 0;
+                float best = std::numeric_limits<float>::max();
+                for (std::size_t candidate = 0; candidate < 4; ++candidate) {
+                    const float distance =
+                        std::hypot(state.corners_image[corner].x - truth[candidate].x,
+                                   state.corners_image[corner].y - truth[candidate].y);
+                    if (distance < best) {
+                        best = distance;
+                        nearest = candidate;
+                    }
+                }
+                EXPECT_EQ(nearest, corner) << "phase " << phase << " step " << step << " corner " << corner
+                                           << " was labelled " << nearest;
+            }
+        }
+    }
+}
+
+}  // namespace

@@ -72,6 +72,14 @@ void InkTrailContactEvidenceExtractor::reset() {
     history_count_ = 0;
 }
 
+void InkTrailContactEvidenceExtractor::clearReferences() {
+    history_next_ = 0;
+    history_count_ = 0;
+    for (auto& entry : gray_history_) {
+        entry.valid = false;
+    }
+}
+
 const InkTrailContactEvidenceExtractor::GrayHistoryEntry* InkTrailContactEvidenceExtractor::oldestReference(
     int width, int height) const {
     if (history_count_ == 0 || gray_history_.empty()) {
@@ -131,6 +139,10 @@ ContactFeatures InkTrailContactEvidenceExtractor::extract(const FramePacket& fra
         previous_tip_image_.reset();
         has_direction_ = false;
         novelty_memory_ = 0.0F;
+        // The measurement path cannot reach a score without a pen direction, so nothing above
+        // depends on the ring here; dropping it keeps pre-gap frames from being compared against
+        // post-gap ones.
+        clearReferences();
         return features;
     }
 

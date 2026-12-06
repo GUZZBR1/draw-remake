@@ -36,13 +36,20 @@ struct PaperTrackerConfig {
     EdgeQuadTrackerConfig edge_tracking;
     int detection_width = 480;
     float min_area_fraction = 0.08F;
-    // A contour covering essentially the entire frame is a segmentation failure (e.g. Otsu on a
-    // featureless image), never a sheet. Keep it below 1.0 so a real sheet hugging the border still
-    // passes.
-    float max_area_fraction = 0.92F;
+    // A segmentation failure (e.g. Otsu splitting a featureless frame) produces a contour that
+    // coincides with the frame border; a real sheet framed tightly against the edges does not - its
+    // contour lies strictly inside, however little room is left over. Distinguish the two by how
+    // much of the contour lies in a NARROW band along the border, so the common "sheet fills the
+    // picture" framing still yields a homography instead of being rejected for being large.
+    // Fraction of the contour perimeter inside the band to reject as the frame outline itself.
+    float frame_border_perimeter_fraction = 0.75F;
+    // Band width in pixels. Deliberately absolute rather than a fraction of the frame: a wide band
+    // swallows real sheets that sit close to the edge.
+    float frame_border_margin_px = 5.0F;
     int consecutive_detections_required = 3;
     // While locked, re-run full detection only every Nth frame and when the confident pad is
-    // being written on; the rest of the time the previous quad is republished untouched.
+    // being written on. In between, the sheet edges are followed every frame instead: it is a
+    // perimeter-only cost (~0.2 ms at 1080p) and it keeps the published quad from freezing.
     int detection_interval_frames = 5;
     int max_coast_frames = 15;
     float temporal_smoothing_alpha = 0.35F;
@@ -74,6 +81,11 @@ private:
     int frames_since_detection_ = 0;
     bool has_last_detection_confidence_ = false;
     float last_detection_confidence_ = 0.0F;
+    // Rotation accumulated by the per-frame edge tracking since the last FULL detection, in
+    // radians and signed. Corner identity is anchored on the reference quad from that detection,
+    // so once the sheet has turned far enough the nearest-older-position match stops describing
+    // the same physical corner. Feeding this back into the hint preserves the identity.
+    double tracked_rotation_since_detection_ = 0.0;
     std::optional<Point2f> pen_tip_normalized_;
 };
 

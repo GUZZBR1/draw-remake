@@ -58,9 +58,13 @@ std::optional<Line> fitSide(const FramePacket& frame,
     std::array<float, kSamples> position{};
     std::array<float, kSamples> offset{};
     int count = 0;
-    std::array<float, 2 * kMaxRadius + 1 + kGradientSpan + 2> profile{};
-    const int first = -radius - 2;
-    const int profile_size = 2 * radius + 1 + kGradientSpan;
+    // The profile must span the same distance on BOTH sides of the guess. It used to start
+    // `kGradientSpan` px further out on the inner side, so tracking worked in one rotation
+    // direction and found nothing in the other - an asymmetry that only shows up once the sheet
+    // actually moves (calibrated drifting scenes move by a pixel or two and never exposed it).
+    std::array<float, 2 * kMaxRadius + 1> profile{};
+    const int first = -radius;
+    const int profile_size = 2 * radius + 1;
     for (int sample = 0; sample < kSamples; ++sample) {
         const float t = 0.04F + 0.92F * static_cast<float>(sample) / static_cast<float>(kSamples - 1);
         const Point2f base{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t};
@@ -69,6 +73,8 @@ std::optional<Line> fitSide(const FramePacket& frame,
             profile[static_cast<std::size_t>(i)] =
                 bilinear(frame, base.x + normal.x * distance, base.y + normal.y * distance);
         }
+        // A gradient needs kGradientSpan samples after the edge, so the usable offsets are
+        // [first, first + profile_size - kGradientSpan].
         float best_drop = config.min_edge_contrast;
         int best = -1;
         for (int i = 0; i + kGradientSpan < profile_size; ++i) {
@@ -80,57 +86,95 @@ std::optional<Line> fitSide(const FramePacket& frame,
         }
         if (best >= 0) {
             position[static_cast<std::size_t>(count)] = t;
+            // Centre of the gradient span, not its start: the calibrated path relies on
+            // sub-pixel accuracy and biasing every offset by half the span shifted every refined
+            // corner by ~3 px.
             offset[static_cast<std::size_t>(count)] = static_cast<float>(first + best + kGradientSpan / 2);
             ++count;
         }
     }
 
-    float best_score = -1.0e9F;
+    if (count < 8) {
+        return std::nullopt;
+    }
+
+    // Robust line fit. The samples are a clean straight line except where a hand, the pen or a
+    // shadow hides part of the side: there the gradient latches onto the occluder's own edge and
+    // the samples jump sideways by a large, constant amount. Least squares - even Huber-weighted -
+    // is dragged by that step, because the contaminated samples are a contiguous run and can be
+    // nearly half the side. So pick the largest consistent run first, then fit only its samples.
+    //
+    // Hypotheses come from sample pairs that are at least a third of the side apart: two nearby
+    // samples give a line whose slope is determined by a few pixels of noise, and such degenerate
+    // hypotheses out-scored the real edge before.
+    constexpr int kMinInliers = 10;
+    const int min_index_gap = std::max(1, count / 3);
+    int best_inliers = 0;
     float best_slope = 0.0F;
     float best_intercept = 0.0F;
-    for (int i = 0; i < count; i += 2) {
-        for (int j = i + 6; j < count; j += 3) {
-            const auto ui = static_cast<std::size_t>(i);
-            const auto uj = static_cast<std::size_t>(j);
-            const float slope = (offset[uj] - offset[ui]) / (position[uj] - position[ui]);
-            if (std::abs(slope) > 16.0F) {
+    for (int i = 0; i < count; ++i) {
+        for (int j = i + min_index_gap; j < count; ++j) {
+            const float dx = position[static_cast<std::size_t>(j)] - position[static_cast<std::size_t>(i)];
+            if (dx < 1.0e-3F) {
                 continue;
             }
-            const float intercept = offset[ui] - slope * position[ui];
+            const float slope = (offset[static_cast<std::size_t>(j)] - offset[static_cast<std::size_t>(i)]) / dx;
+            const float intercept = offset[static_cast<std::size_t>(i)] - slope * position[static_cast<std::size_t>(i)];
             int inliers = 0;
-            for (std::size_t k = 0; k < static_cast<std::size_t>(count); ++k) {
-                inliers += std::abs(offset[k] - (slope * position[k] + intercept)) < config.inlier_distance_px ? 1 : 0;
+            for (int k = 0; k < count; ++k) {
+                if (std::abs(offset[static_cast<std::size_t>(k)] -
+                             (slope * position[static_cast<std::size_t>(k)] + intercept)) <
+                    config.inlier_distance_px) {
+                    ++inliers;
+                }
             }
-            // Prefer the candidate closest to the previous side when consensus ties.
-            const float score = static_cast<float>(inliers) - 0.02F * std::abs(intercept + 0.5F * slope);
-            if (score > best_score) {
-                best_score = score;
+            if (inliers > best_inliers) {
+                best_inliers = inliers;
                 best_slope = slope;
                 best_intercept = intercept;
             }
         }
     }
-
-    float n = 0.0F;
+    if (best_inliers < kMinInliers) {
+        return std::nullopt;
+    }
+    // Least squares over the winning consensus only, so the answer is not quantised to a pair.
+    float sum_n = 0.0F;
     float sum_t = 0.0F;
     float sum_o = 0.0F;
     float sum_tt = 0.0F;
     float sum_to = 0.0F;
-    for (std::size_t k = 0; k < static_cast<std::size_t>(count); ++k) {
-        if (std::abs(offset[k] - (best_slope * position[k] + best_intercept)) < config.inlier_distance_px) {
-            n += 1.0F;
-            sum_t += position[k];
-            sum_o += offset[k];
-            sum_tt += position[k] * position[k];
-            sum_to += position[k] * offset[k];
+    for (int k = 0; k < count; ++k) {
+        if (std::abs(offset[static_cast<std::size_t>(k)] -
+                     (best_slope * position[static_cast<std::size_t>(k)] + best_intercept)) >=
+            config.inlier_distance_px) {
+            continue;
         }
+        sum_n += 1.0F;
+        sum_t += position[static_cast<std::size_t>(k)];
+        sum_o += offset[static_cast<std::size_t>(k)];
+        sum_tt += position[static_cast<std::size_t>(k)] * position[static_cast<std::size_t>(k)];
+        sum_to += position[static_cast<std::size_t>(k)] * offset[static_cast<std::size_t>(k)];
     }
-    const float denominator = n * sum_tt - sum_t * sum_t;
-    if (n < 10.0F || std::abs(denominator) < 1.0e-6F) {
+    const float denominator = sum_n * sum_tt - sum_t * sum_t;
+    const float slope = std::abs(denominator) < 1.0e-6F
+                            ? 0.0F
+                            : (sum_n * sum_to - sum_t * sum_o) / denominator;
+    const float intercept = (sum_o - slope * sum_t) / sum_n;
+    // No slope guard here on purpose. A side whose edge has moved by a different amount at each
+    // end - exactly what a rotated sheet produces - is fitted by a legitimately steep line
+    // (about 38 px across a side for a 10 degree turn). The old 16.0 guard rejected precisely
+    // those fits, so tracking only worked when the sheet barely moved. Support is the real
+    // signal: a side with no consistent evidence scores far below min_side_support and is
+    // dropped by the caller.
+
+    float n = 0.0F;
+    for (std::size_t k = 0; k < static_cast<std::size_t>(count); ++k) {
+        n += std::abs(offset[k] - (slope * position[k] + intercept)) < config.inlier_distance_px ? 1.0F : 0.0F;
+    }
+    if (n < 10.0F) {
         return std::nullopt;
     }
-    const float slope = (n * sum_to - sum_t * sum_o) / denominator;
-    const float intercept = (sum_o - slope * sum_t) / n;
     support = n / static_cast<float>(kSamples);
     return Line{{a.x + normal.x * intercept, a.y + normal.y * intercept},
                 {b.x + normal.x * (intercept + slope), b.y + normal.y * (intercept + slope)}};
