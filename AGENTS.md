@@ -2,6 +2,13 @@
 
 Este arquivo orienta qualquer agente que trabalhe neste repositório. Leia `VISION.md` antes de alterar comportamento de produto. Em caso de conflito entre velocidade, precisão e honestidade visual, preserve primeiro a honestidade visual, depois a precisão, depois a velocidade — e registre o trade-off.
 
+## 0. Filosofia de engenharia (estilo TinyGrad / OpenPilot)
+
+- **Compacto de verdade:** o valor do sistema está em ser minúsculo, rápido, direto e legível — nunca em empilhar camadas, abstrações vazias ou castelos de heurísticas frágeis.
+- **Aprendizado sobre heurística:** quando um problema visual (ponta da caneta, contato `hover`/`touch`, oclusão) exige dezenas de limiares manuais de cor/saturação/tamanho que quebram com iluminação ou mão diferente, **não empilhe mais heurísticas**. Resolva no modelo pequeno (< 100k parâmetros, < 400 KB ONNX, 60+ FPS em CPU) alimentado por dados reais rotulados.
+- **Menos código, mais sinal:** se uma peça nova não melhora uma métrica real no vídeo gravado, delete ou simplifique. Cada arquivo e cada canal de saída precisa justificar sua existência em número.
+- **Iteração rápida em GPU sob demanda:** para treinar modelos pequenos, use diretamente `kaggle` CLI ou `colab` CLI (lendo logs e erros diretamente) em vez de construir infraestrutura pesada de MLOps.
+
 ## 1. Arquitetura escolhida
 
 ### Stack de produção

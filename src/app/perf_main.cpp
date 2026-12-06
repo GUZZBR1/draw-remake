@@ -10,6 +10,10 @@
 #include "paper/paper_tracker.hpp"
 #include "telemetry/telemetry.hpp"
 #include "tracking/pen_tracker.hpp"
+#include "tracking/model_pen_tracker.hpp"
+#ifdef DRAWREMAKE_HAS_ONNX
+#include "tracking/onnx_tip_model.hpp"
+#endif
 #include "contact/composite_contact_evidence.hpp"
 #include "contact/ink_trail_contact_evidence.hpp"
 #include "contact/shadow_contact_evidence.hpp"
@@ -18,7 +22,8 @@
 namespace {
 
 void printUsage(const char* program) {
-    std::cerr << "uso: " << program << " [--frames N] [--width N] [--height N] [--input PATH]\n";
+    std::cerr << "uso: " << program << " [--frames N] [--width N] [--height N] [--input PATH]\n"
+              << "       [--track-paper-corners X1 Y1 .. X4 Y4] [--pen-model PATH] [--pen-min-score S]\n";
 }
 
 int parseInt(const char* value, const char* name) {
@@ -44,8 +49,11 @@ int main(int argc, char** argv) {
     int height = 480;
     std::string input_path;
     bool track_pen = false;
+    std::string model_path;
+    float model_min_score = drawremake::ModelPenTrackerConfig{}.min_score;
     bool assisted_pen_tip = false;
     bool visual_contact = false;
+    std::optional<drawremake::Quad> calibrated_corners;
     float pen_tip_x = 0.0F;
     float pen_tip_y = 0.0F;
 
@@ -60,6 +68,18 @@ int main(int argc, char** argv) {
                 height = parseInt(argv[++i], "--height");
             } else if (arg == "--input" && i + 1 < argc) {
                 input_path = argv[++i];
+            } else if (arg == "--track-paper-corners" && i + 8 < argc) {
+                drawremake::Quad corners{};
+                for (auto& corner : corners) {
+                    corner.x = std::stof(argv[++i]);
+                    corner.y = std::stof(argv[++i]);
+                }
+                calibrated_corners = corners;
+            } else if (arg == "--pen-model" && i + 1 < argc) {
+                model_path = argv[++i];
+                track_pen = true;
+            } else if (arg == "--pen-min-score" && i + 1 < argc) {
+                model_min_score = std::stof(argv[++i]);
             } else if (arg == "--visual-contact") {
                 visual_contact = true;
             } else if (arg == "--pen-tip" && i + 2 < argc) {
@@ -97,7 +117,9 @@ int main(int argc, char** argv) {
             source = std::make_unique<drawremake::VideoFileFrameSource>(input_path);
         }
 
-        drawremake::PaperTracker tracker;
+        drawremake::PaperTrackerConfig paper_config;
+        paper_config.calibrated_corners_normalized = calibrated_corners;
+        drawremake::PaperTracker tracker(paper_config);
         drawremake::Telemetry telemetry(8192);
         std::ostringstream discarded_output;
         drawremake::JsonlWriter writer(discarded_output);
@@ -109,6 +131,20 @@ int main(int argc, char** argv) {
             }
             pen_tracker = std::make_unique<drawremake::PenTracker>(pen_config);
         }
+        std::unique_ptr<drawremake::PenObserver> model_tracker;
+#ifdef DRAWREMAKE_HAS_ONNX
+        std::unique_ptr<drawremake::OnnxTipModel> tip_model;
+        if (!model_path.empty()) {
+            tip_model = std::make_unique<drawremake::OnnxTipModel>(model_path);
+            model_tracker = std::make_unique<drawremake::ModelPenTracker>(
+                *tip_model, drawremake::ModelPenTrackerConfig{.min_score = model_min_score});
+        }
+#else
+        (void)model_min_score;
+        if (!model_path.empty()) {
+            throw std::runtime_error("--pen-model requer build com DRAWREMAKE_ONNXRUNTIME_ROOT");
+        }
+#endif
         drawremake::ShadowContactEvidenceExtractor shadow_evidence;
         drawremake::InkTrailContactEvidenceExtractor ink_evidence;
         drawremake::CompositeContactEvidenceExtractor contact_evidence;
@@ -116,8 +152,12 @@ int main(int argc, char** argv) {
         contact_evidence.addExtractor(&ink_evidence);
         drawremake::ContactClassifier contact_classifier;
         drawremake::InkEngine ink;
-        drawremake::ReplayModules modules{.pen = pen_tracker.get()};
-        if (visual_contact && pen_tracker != nullptr) {
+        drawremake::PenObserver* observer = pen_tracker.get();
+        if (model_tracker != nullptr) {
+            observer = model_tracker.get();
+        }
+        drawremake::ReplayModules modules{.pen = observer};
+        if (visual_contact && observer != nullptr) {
             modules.contact_evidence = &contact_evidence;
             modules.contact_classifier = &contact_classifier;
             modules.ink = &ink;

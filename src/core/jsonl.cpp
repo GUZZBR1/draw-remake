@@ -94,6 +94,29 @@ void JsonlWriter::writeInkEvent(const InkEvent& event) {
     writeRawLine(line.str());
 }
 
+void JsonlWriter::writePageDiffEvent(const PageDiffEvent& event,
+                                     std::string_view after_crop_path,
+                                     std::string_view before_crop_path) {
+    std::ostringstream line;
+    line << std::fixed << std::setprecision(6);
+    line << "{\"type\":\"page_diff\",\"event\":\"" << toString(event.kind) << "\",\"event_id\":" << event.event_id
+         << ",\"sequence\":" << event.sequence << ",\"timestamp_ns\":" << event.timestamp_ns
+         << ",\"bbox_normalized\":[" << static_cast<double>(event.bbox_normalized.x1) << ','
+         << static_cast<double>(event.bbox_normalized.y1) << ','
+         << static_cast<double>(event.bbox_normalized.x2) << ','
+         << static_cast<double>(event.bbox_normalized.y2) << ']'
+         << ",\"changed_area_fraction\":" << static_cast<double>(event.changed_area_fraction)
+         << ",\"confidence\":" << static_cast<double>(event.confidence);
+    if (!after_crop_path.empty()) {
+        line << ",\"after_crop_path\":\"" << escape(after_crop_path) << '"';
+    }
+    if (!before_crop_path.empty()) {
+        line << ",\"before_crop_path\":\"" << escape(before_crop_path) << '"';
+    }
+    line << "}\n";
+    writeRawLine(line.str());
+}
+
 void JsonlWriter::writeRawLine(std::string_view line) {
     (*output_) << line;
     if (!line.empty() && line.back() != '\n') {

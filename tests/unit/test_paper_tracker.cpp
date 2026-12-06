@@ -5,11 +5,15 @@
 
 #include "capture/synthetic_frame_source.hpp"
 #include "core/frame.hpp"
+#include "paper/page_diff_engine.hpp"
 #include "paper/paper_tracker.hpp"
 
 namespace {
 
 using drawremake::FramePacket;
+using drawremake::PageActionState;
+using drawremake::PageDiffConfig;
+using drawremake::PageDiffEngine;
 using drawremake::PaperState;
 using drawremake::PaperStatus;
 using drawremake::PaperTracker;
@@ -108,7 +112,7 @@ TEST(PaperTrackerTest, DegradesBrieflyThenLosesPaperWhenDetectionDisappears) {
 
     state = tracker.update(makeUniformDarkFrame(3));
     EXPECT_EQ(state.status, PaperStatus::Degraded);
-    EXPECT_TRUE(state.image_to_normalized.has_value());
+    EXPECT_FALSE(state.image_to_normalized.has_value());
 
     for (std::uint64_t sequence = 4; sequence < 20; ++sequence) {
         state = tracker.update(makeUniformDarkFrame(sequence));
@@ -138,3 +142,123 @@ TEST(PaperTrackerTest, FixedCornersOverrideDetection) {
 }
 
 }  // namespace
+
+namespace {
+
+FramePacket makeSheetFrame(std::uint64_t sequence, int shift_x, int shift_y, int occluder_size = 0) {
+    constexpr int width = 640;
+    constexpr int height = 480;
+    std::vector<std::byte> pixels(static_cast<std::size_t>(width * height), std::byte{40});
+    const auto fill = [&pixels](int x0, int y0, int x1, int y1, std::byte value) {
+        for (int y = y0; y < y1; ++y) {
+            for (int x = x0; x < x1; ++x) {
+                pixels[static_cast<std::size_t>(y * width + x)] = value;
+            }
+        }
+    };
+    fill(150 + shift_x, 100 + shift_y, 450 + shift_x, 380 + shift_y, std::byte{220});
+    fill(150 + shift_x - 10, 100 + shift_y - 10, 150 + shift_x - 10 + occluder_size,
+         100 + shift_y - 10 + occluder_size, std::byte{120});
+    return FramePacket::fromVector(sequence, static_cast<std::int64_t>(sequence) * 1'000'000, width, height,
+                                   PixelFormat::Gray8, std::move(pixels));
+}
+
+PaperTracker makeCalibratedTracker() {
+    PaperTrackerConfig config;
+    config.calibrated_corners_normalized = Quad{{{156.0F / 639.0F, 94.0F / 479.0F},
+                                                 {444.0F / 639.0F, 106.0F / 479.0F},
+                                                 {455.0F / 639.0F, 374.0F / 479.0F},
+                                                 {145.0F / 639.0F, 386.0F / 479.0F}}};
+    config.max_coast_frames = 3;
+    return PaperTracker(config);
+}
+
+const Quad kSheet{{{149.5F, 99.5F}, {449.5F, 99.5F}, {449.5F, 379.5F}, {149.5F, 379.5F}}};
+
+Quad shifted(Quad quad, float dx, float dy) {
+    for (auto& corner : quad) {
+        corner.x += dx;
+        corner.y += dy;
+    }
+    return quad;
+}
+
+}  // namespace
+
+TEST(PaperEdgeTrackingTest, RefinesRoughCalibrationAndFollowsMotion) {
+    auto tracker = makeCalibratedTracker();
+    auto state = tracker.update(makeSheetFrame(0, 0, 0));
+    ASSERT_EQ(state.status, PaperStatus::Locked);
+    expectCornersNear(state.corners_image, kSheet, 2.0F);
+    for (int step = 1; step <= 10; ++step) {
+        state = tracker.update(makeSheetFrame(static_cast<std::uint64_t>(step), 5 * step, 3 * step));
+    }
+    ASSERT_EQ(state.status, PaperStatus::Locked);
+    expectCornersNear(state.corners_image, shifted(kSheet, 50.0F, 30.0F), 2.0F);
+}
+
+TEST(PaperEdgeTrackingTest, RecoversOccludedCornerFromVisibleEdges) {
+    auto tracker = makeCalibratedTracker();
+    (void)tracker.update(makeSheetFrame(0, 0, 0));
+    const auto state = tracker.update(makeSheetFrame(1, 4, 2, 90));
+    ASSERT_EQ(state.status, PaperStatus::Locked);
+    expectCornersNear(state.corners_image, shifted(kSheet, 4.0F, 2.0F), 2.0F);
+}
+
+TEST(PaperEdgeTrackingTest, DegradesThenLosesWithoutEvidenceAndReacquires) {
+    auto tracker = makeCalibratedTracker();
+    (void)tracker.update(makeSheetFrame(0, 0, 0));
+    for (std::uint64_t i = 1; i <= 3; ++i) {
+        const auto degraded = tracker.update(makeUniformDarkFrame(i));
+        EXPECT_EQ(degraded.status, PaperStatus::Degraded);
+        EXPECT_FALSE(degraded.image_to_normalized.has_value());
+    }
+    const auto lost = tracker.update(makeUniformDarkFrame(4));
+    EXPECT_EQ(lost.status, PaperStatus::Lost);
+    EXPECT_FALSE(lost.image_to_normalized.has_value());
+    const auto reacquired = tracker.update(makeSheetFrame(5, 0, 0));
+    EXPECT_EQ(reacquired.status, PaperStatus::Locked);
+    EXPECT_TRUE(reacquired.image_to_normalized.has_value());
+}
+
+TEST(PaperPageDiffIntegrationTest, SheetMotionDuringTrackingGapDoesNotCommitAfterVerifiedReacquisition) {
+    auto tracker = makeCalibratedTracker();
+    PageDiffConfig diff_config;
+    diff_config.rectified_width = 320;
+    diff_config.rectified_height = 452;
+    diff_config.init_stable_frames = 2;
+    diff_config.settle_frames = 3;
+    diff_config.min_component_pixels = 20;
+    diff_config.merge_dilation_px = 8;
+    PageDiffEngine engine(diff_config);
+    std::uint64_t sequence = 1;
+
+    for (int i = 0; i < 3; ++i) {
+        const auto frame = makeSheetFrame(sequence++, 0, 0);
+        const auto paper = tracker.update(frame);
+        ASSERT_EQ(paper.status, PaperStatus::Locked);
+        ASSERT_TRUE(paper.image_to_normalized.has_value());
+        const auto update = engine.update(frame, paper);
+        EXPECT_TRUE(update.events.empty());
+    }
+
+    for (int i = 0; i < 2; ++i) {
+        const auto frame = makeUniformDarkFrame(sequence++);
+        const auto paper = tracker.update(frame);
+        EXPECT_EQ(paper.status, PaperStatus::Degraded);
+        EXPECT_FALSE(paper.image_to_normalized.has_value());
+        const auto update = engine.update(frame, paper);
+        EXPECT_EQ(update.state, PageActionState::PageMoved);
+        EXPECT_TRUE(update.events.empty());
+    }
+
+    bool reacquired = false;
+    for (int i = 0; i < 8; ++i) {
+        const auto frame = makeSheetFrame(sequence++, 8, 5);
+        const auto paper = tracker.update(frame);
+        reacquired = reacquired || (paper.status == PaperStatus::Locked && paper.image_to_normalized.has_value());
+        const auto update = engine.update(frame, paper);
+        EXPECT_TRUE(update.events.empty());
+    }
+    EXPECT_TRUE(reacquired);
+}

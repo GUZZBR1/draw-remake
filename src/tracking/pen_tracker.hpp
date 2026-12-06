@@ -35,6 +35,7 @@ struct PenObservation {
     float confidence = 0.0F;
     float template_match_score = 0.0F;
     float axis_confidence = 0.0F;
+    std::optional<float> contact_probability;
 };
 
 struct PenTrackerConfig {
@@ -58,14 +59,21 @@ struct PenTrackerConfig {
     float axis_smoothing = 0.35F;
 };
 
-class PenTracker {
+// Anything that turns frames into honest tip observations.
+class PenObserver {
+public:
+    virtual ~PenObserver() = default;
+    [[nodiscard]] virtual PenObservation update(const FramePacket& frame, const PaperState& paper) = 0;
+};
+
+class PenTracker : public PenObserver {
 public:
     PenTracker() : PenTracker(PenTrackerConfig{}) {}
     explicit PenTracker(PenTrackerConfig config)
         : config_(config),
           output_filter_(config.one_euro_min_cutoff_hz, config.one_euro_beta, config.one_euro_derivative_cutoff_hz) {}
 
-    [[nodiscard]] PenObservation update(const FramePacket& frame, const PaperState& paper);
+    [[nodiscard]] PenObservation update(const FramePacket& frame, const PaperState& paper) override;
 
 private:
     PenTrackerConfig config_;

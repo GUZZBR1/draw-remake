@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+set(DRAWREMAKE_ONNXRUNTIME_ROOT "" CACHE PATH "ONNX Runtime 1.32.0 root (include/, lib/); enables --pen-model")
 option(DRAWREMAKE_BUILD_TESTS "Build DrawRemake tests" ON)
 option(DRAWREMAKE_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
 

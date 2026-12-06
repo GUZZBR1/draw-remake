@@ -242,7 +242,54 @@ std::string_view toString(PaperStatus status) {
     return "unknown";
 }
 
+PaperState PaperTracker::updateCalibrated(const FramePacket& frame) {
+    PaperState state;
+    state.sequence = frame.sequence;
+    state.timestamp_ns = frame.timestamp_ns;
+    if (!frame.isValid()) {
+        return state;
+    }
+    if (!has_previous_corners_) {
+        previous_corners_ = *config_.calibrated_corners_normalized;
+        for (auto& corner : previous_corners_) {
+            corner.x *= static_cast<float>(frame.width - 1);
+            corner.y *= static_cast<float>(frame.height - 1);
+        }
+        has_previous_corners_ = true;
+    }
+
+    const auto fit = trackQuadEdges(frame, previous_corners_, config_.edge_tracking);
+    if (fit.has_value()) {
+        auto homography = Homography::fromPointCorrespondences(fit->corners, normalizedPaperCorners());
+        if (homography.has_value()) {
+            previous_corners_ = fit->corners;
+            previous_homography_ = homography;
+            missed_frames_ = 0;
+            state.corners_image = fit->corners;
+            state.image_to_normalized = homography;
+            state.confidence = fit->support;
+            state.status = PaperStatus::Locked;
+            return state;
+        }
+    }
+
+    // The last verified quad stays as the search seed, but is only published for a short coast.
+    if (previous_homography_.has_value() && missed_frames_ < config_.max_coast_frames) {
+        ++missed_frames_;
+        state.status = PaperStatus::Degraded;
+        state.corners_image = previous_corners_;
+        state.confidence = static_cast<float>(
+            0.5 * (1.0 - static_cast<double>(missed_frames_) / static_cast<double>(std::max(1, config_.max_coast_frames))));
+        return state;
+    }
+    previous_homography_.reset();
+    return state;
+}
+
 PaperState PaperTracker::update(const FramePacket& frame) {
+    if (config_.calibrated_corners_normalized.has_value()) {
+        return updateCalibrated(frame);
+    }
     PaperState state;
     state.sequence = frame.sequence;
     state.timestamp_ns = frame.timestamp_ns;
@@ -300,7 +347,6 @@ PaperState PaperTracker::update(const FramePacket& frame) {
         ++missed_frames_;
         state.status = PaperStatus::Degraded;
         state.corners_image = previous_corners_;
-        state.image_to_normalized = previous_homography_;
         const double remaining = 1.0 - static_cast<double>(missed_frames_) /
                                             static_cast<double>(std::max(1, config_.max_coast_frames));
         state.confidence = static_cast<float>(0.5 * std::clamp(remaining, 0.0, 1.0));

@@ -11,12 +11,23 @@ target_sources(drawremake_core
         core/homography.cpp
         core/jsonl.cpp
         ink/ink_engine.cpp
+        paper/edge_quad_tracker.cpp
+        paper/page_diff_engine.cpp
         paper/paper_tracker.cpp
         render/diagnostic_image_renderer.cpp
         telemetry/telemetry.cpp
+        tracking/model_pen_tracker.cpp
         tracking/pen_detector.cpp
         tracking/pen_tracker.cpp
 )
+
+if(DRAWREMAKE_ONNXRUNTIME_ROOT)
+    find_library(ONNXRUNTIME_LIBRARY onnxruntime HINTS ${DRAWREMAKE_ONNXRUNTIME_ROOT}/lib NO_DEFAULT_PATH REQUIRED)
+    target_sources(drawremake_core PRIVATE tracking/onnx_tip_model.cpp)
+    target_include_directories(drawremake_core SYSTEM PRIVATE ${DRAWREMAKE_ONNXRUNTIME_ROOT}/include)
+    target_link_libraries(drawremake_core PRIVATE ${ONNXRUNTIME_LIBRARY})
+    target_compile_definitions(drawremake_core PUBLIC DRAWREMAKE_HAS_ONNX)
+endif()
 
 add_executable(drawremake_replay app/replay_main.cpp)
 target_link_libraries(drawremake_replay PRIVATE DrawRemake::core)

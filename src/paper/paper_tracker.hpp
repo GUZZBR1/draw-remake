@@ -7,6 +7,7 @@
 #include "core/frame.hpp"
 #include "core/geometry.hpp"
 #include "core/homography.hpp"
+#include "paper/edge_quad_tracker.hpp"
 
 namespace drawremake {
 
@@ -30,6 +31,9 @@ struct PaperState {
 
 struct PaperTrackerConfig {
     std::optional<Quad> fixed_corners_normalized;
+    // Manual calibration that is then followed edge by edge; overrides automatic detection.
+    std::optional<Quad> calibrated_corners_normalized;
+    EdgeQuadTrackerConfig edge_tracking;
     int detection_width = 480;
     float min_area_fraction = 0.08F;
     int consecutive_detections_required = 3;
@@ -46,6 +50,8 @@ public:
     [[nodiscard]] PaperState update(const FramePacket& frame);
 
 private:
+    [[nodiscard]] PaperState updateCalibrated(const FramePacket& frame);
+
     PaperTrackerConfig config_;
     Quad previous_corners_{};
     std::optional<Homography> previous_homography_;

@@ -4,6 +4,7 @@
 #include <string>
 #include <string_view>
 
+#include "paper/page_diff_engine.hpp"
 #include "paper/paper_tracker.hpp"
 #include "tracking/pen_tracker.hpp"
 #include "contact/contact_classifier.hpp"
@@ -19,6 +20,9 @@ public:
     void writePenObservation(const PenObservation& observation);
     void writeContactAssessment(const ContactAssessment& assessment);
     void writeInkEvent(const InkEvent& event);
+    void writePageDiffEvent(const PageDiffEvent& event,
+                            std::string_view after_crop_path = {},
+                            std::string_view before_crop_path = {});
     void writeRawLine(std::string_view line);
 
     static std::string escape(std::string_view value);
