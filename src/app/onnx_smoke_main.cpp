@@ -1,5 +1,6 @@
 #include <onnxruntime_cxx_api.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <iostream>
 #include <numeric>
@@ -137,6 +138,13 @@ int main(int argc, char** argv) {
             input_names.push_back(name.c_str());
             input_values.push_back(Ort::Value::CreateTensor<float>(
                 memory, input_data.back().data(), input_data.back().size(), shape.data(), shape.size()));
+        }
+
+        for (const auto& override_entry : overrides) {
+            const std::string& name = override_entry.first;
+            if (std::find(input_name_storage.begin(), input_name_storage.end(), name) == input_name_storage.end()) {
+                throw std::runtime_error("shape override para entrada inexistente: " + name);
+            }
         }
 
         std::vector<std::string> output_name_storage;
