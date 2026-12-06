@@ -96,6 +96,12 @@ def main():
     assert train == [0, 1, 10], train
     assert eval_ == [2, 3, 11], eval_
 
+    # Overlapping ranges: evaluation membership wins globally, the sets stay disjoint.
+    train, eval_ = dataset.partition_negative_sequences([(0, 9), (5, 14)])
+    assert train == [0, 1, 2, 3, 4], train
+    assert eval_ == list(range(5, 15)), eval_
+    assert not set(train) & set(eval_)
+
     return 0
 
 

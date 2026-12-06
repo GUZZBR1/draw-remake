@@ -73,6 +73,7 @@ def partition_negative_sequences(ranges, protected=()):
                 eval_.add(sequence)
             else:
                 train.add(sequence)
+    train -= eval_  # overlapping ranges: a frame in the eval half of any range is never trained on
     return sorted(train), sorted(eval_)
 
 
@@ -226,8 +227,10 @@ class Sampler:
             train = clip.block('train')
             positives = [(clip.frames[r['sequence']], np.array(r['tip_image']) * SCALE, r.get('contact'))
                          for r in train if r.get('visibility') == 'visible']
+            covered = set(clip.negative_train_sequences) | set(clip.negative_eval_sequences)
             negatives = clip.negatives('train') + [clip.frames[r['sequence']] for r in train
-                                            if r.get('visibility') == 'absent']
+                                                   if r.get('visibility') == 'absent'
+                                                   and r['sequence'] not in covered]
             if positives or negatives:
                 self.domains.append(Domain(positives, negatives, clip.region))
         self.labelled = [d for d in self.domains if d.positives]
