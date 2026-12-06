@@ -10,6 +10,11 @@
 namespace drawremake {
 namespace {
 
+// Bright, low-chroma pixels keep white paper separate from skin and wood in color frames.
+constexpr int kPaperSaturationMax = 40;
+constexpr int kPaperValueMin = 145;
+constexpr int kFrameBorderMargin = 2;
+
 struct Detection {
     Quad corners{};
     double area_fraction = 0.0;
@@ -68,12 +73,19 @@ float meanCornerDistance(const Quad& a, const Quad& b) {
 }
 
 std::vector<cv::Point2f> largestContourRectangle(const std::vector<std::vector<cv::Point>>& contours,
+                                                 const cv::Size frame_size,
                                                  const double minimum_area,
                                                  double& largest_valid_area,
                                                  double& solidity) {
     const std::vector<cv::Point>* largest = nullptr;
     double largest_area = 0.0;
     for (const auto& contour : contours) {
+        const cv::Rect bounds = cv::boundingRect(contour);
+        if (bounds.x <= kFrameBorderMargin || bounds.y <= kFrameBorderMargin ||
+            bounds.x + bounds.width >= frame_size.width - kFrameBorderMargin ||
+            bounds.y + bounds.height >= frame_size.height - kFrameBorderMargin) {
+            continue;
+        }
         const double area = cv::contourArea(contour);
         if (area > largest_area) {
             largest_area = area;
@@ -118,28 +130,42 @@ Detection detectPaper(const FramePacket& frame, const PaperTrackerConfig& config
         cv::cvtColor(view, gray, cv::COLOR_RGB2GRAY);
     }
 
-    double min_intensity = 0.0;
-    double max_intensity = 0.0;
-    cv::minMaxLoc(gray, &min_intensity, &max_intensity);
-    if (max_intensity - min_intensity < 20.0) {
-        return result;
-    }
-
     double scale = 1.0;
     cv::Mat processing = gray;
+    cv::Mat processing_color;
     if (config.detection_width > 0 && gray.cols > config.detection_width) {
         scale = static_cast<double>(config.detection_width) / static_cast<double>(gray.cols);
         const int resized_height = std::max(1, static_cast<int>(std::lround(static_cast<double>(gray.rows) * scale)));
         cv::resize(gray, processing, cv::Size(config.detection_width, resized_height), 0.0, 0.0, cv::INTER_AREA);
+        if (frame.format != PixelFormat::Gray8) {
+            cv::resize(view, processing_color, processing.size(), 0.0, 0.0, cv::INTER_AREA);
+        }
+    } else if (frame.format != PixelFormat::Gray8) {
+        processing_color = view;
     }
 
-    cv::Mat blurred;
-    cv::GaussianBlur(processing, blurred, cv::Size(5, 5), 0.0);
     cv::Mat mask;
-    cv::threshold(blurred, mask, 0.0, 255.0, cv::THRESH_BINARY + cv::THRESH_OTSU);
+    if (frame.format == PixelFormat::Gray8) {
+        double min_intensity = 0.0;
+        double max_intensity = 0.0;
+        cv::minMaxLoc(processing, &min_intensity, &max_intensity);
+        if (max_intensity - min_intensity < 20.0) {
+            return result;
+        }
+        cv::Mat blurred;
+        cv::GaussianBlur(processing, blurred, cv::Size(5, 5), 0.0);
+        cv::threshold(blurred, mask, 0.0, 255.0, cv::THRESH_BINARY + cv::THRESH_OTSU);
+    } else {
+        cv::Mat hsv;
+        cv::cvtColor(processing_color, hsv,
+                     frame.format == PixelFormat::Bgr8 ? cv::COLOR_BGR2HSV : cv::COLOR_RGB2HSV);
+        cv::inRange(hsv, cv::Scalar(0, 0, kPaperValueMin),
+                    cv::Scalar(179, kPaperSaturationMax, 255), mask);
+    }
 
     const cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 3));
-    cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, kernel);
+    cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, kernel, cv::Point(-1, -1),
+                     frame.format == PixelFormat::Gray8 ? 1 : 2);
     cv::morphologyEx(mask, mask, cv::MORPH_OPEN, kernel);
 
     std::vector<std::vector<cv::Point>> contours;
@@ -153,6 +179,12 @@ Detection detectPaper(const FramePacket& frame, const PaperTrackerConfig& config
     std::vector<cv::Point2f> best_corners;
 
     for (const auto& contour : contours) {
+        const cv::Rect bounds = cv::boundingRect(contour);
+        if (bounds.x <= kFrameBorderMargin || bounds.y <= kFrameBorderMargin ||
+            bounds.x + bounds.width >= processing.cols - kFrameBorderMargin ||
+            bounds.y + bounds.height >= processing.rows - kFrameBorderMargin) {
+            continue;
+        }
         const double area = cv::contourArea(contour);
         if (area < minimum_area || area <= best_area) {
             continue;
@@ -186,10 +218,11 @@ Detection detectPaper(const FramePacket& frame, const PaperTrackerConfig& config
     }
 
     bool rectangle_fallback = false;
-    if (best_corners.empty()) {
+    if (best_corners.empty() && frame.format == PixelFormat::Gray8) {
         double fallback_area = 0.0;
         double fallback_solidity = 0.0;
-        best_corners = largestContourRectangle(contours, minimum_area, fallback_area, fallback_solidity);
+        best_corners = largestContourRectangle(contours, processing.size(), minimum_area, fallback_area,
+                                               fallback_solidity);
         best_area = fallback_area;
         best_solidity = fallback_solidity * 0.8;
         rectangle_fallback = !best_corners.empty();
@@ -307,6 +340,25 @@ PaperState PaperTracker::update(const FramePacket& frame) {
             state.confidence = 1.0F;
             state.status = PaperStatus::Locked;
             return state;
+        }
+    }
+
+    if (frame.isValid() && has_previous_corners_ && previous_homography_.has_value() &&
+        consecutive_detections_ >= config_.consecutive_detections_required) {
+        const auto fit = trackQuadEdges(frame, previous_corners_, config_.edge_tracking);
+        if (fit.has_value()) {
+            auto homography = Homography::fromPointCorrespondences(fit->corners, normalizedPaperCorners());
+            if (homography.has_value()) {
+                previous_corners_ = fit->corners;
+                previous_homography_ = homography;
+                consecutive_detections_ = config_.consecutive_detections_required;
+                missed_frames_ = 0;
+                state.corners_image = fit->corners;
+                state.image_to_normalized = homography;
+                state.confidence = fit->support;
+                state.status = PaperStatus::Locked;
+                return state;
+            }
         }
     }
 
