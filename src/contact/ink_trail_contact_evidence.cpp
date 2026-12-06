@@ -2,23 +2,13 @@
 
 #include <algorithm>
 #include <cmath>
-#include <opencv2/imgproc.hpp>
 #include <cstring>
+#include <opencv2/imgproc.hpp>
+
+#include "core/frame_view.hpp"
 
 namespace drawremake {
 namespace {
-
-cv::Mat grayscale(const FramePacket& frame) {
-    const int type = frame.format == PixelFormat::Gray8 ? CV_8UC1 : CV_8UC3;
-    const cv::Mat view(frame.height, frame.width, type, const_cast<std::byte*>(frame.data()),
-                       static_cast<std::size_t>(frame.stride_bytes));
-    if (frame.format == PixelFormat::Gray8) {
-        return view.clone();
-    }
-    cv::Mat gray;
-    cv::cvtColor(view, gray, frame.format == PixelFormat::Bgr8 ? cv::COLOR_BGR2GRAY : cv::COLOR_RGB2GRAY);
-    return gray;
-}
 
 float minimumIntensityNear(const cv::Mat& gray, const Point2f& center, const int radius) {
     const int cx = static_cast<int>(std::lround(center.x));
@@ -72,7 +62,63 @@ void InkTrailContactEvidenceExtractor::reset() {
     previous_tip_image_.reset();
     last_direction_ = {1.0F, 0.0F};
     has_direction_ = false;
+    for (auto& entry : gray_history_) {
+        entry.valid = false;
+        entry.pixels.clear();
+        entry.pixels.shrink_to_fit();
+    }
     gray_history_.clear();
+    history_next_ = 0;
+    history_count_ = 0;
+}
+
+const InkTrailContactEvidenceExtractor::GrayHistoryEntry* InkTrailContactEvidenceExtractor::oldestReference(
+    int width, int height) const {
+    if (history_count_ == 0 || gray_history_.empty()) {
+        return nullptr;
+    }
+    // Oldest entry is the one that will be overwritten next.
+    const std::size_t oldest = history_count_ < history_capacity_ ? 0 : history_next_;
+    const GrayHistoryEntry& entry = gray_history_[oldest];
+    if (!entry.valid || entry.width != width || entry.height != height) {
+        return nullptr;
+    }
+    return &entry;
+}
+
+void InkTrailContactEvidenceExtractor::pushReference(const unsigned char* data,
+                                                     std::size_t row_bytes,
+                                                     int width,
+                                                     int height) {
+    if (data == nullptr || width <= 0 || height <= 0) {
+        return;
+    }
+    const auto capacity = static_cast<std::size_t>(std::max(2, config_.reference_history_frames));
+    const bool geometry_changed = gray_history_.empty() || gray_history_.front().width != width ||
+                                  gray_history_.front().height != height;
+    if (geometry_changed || capacity != history_capacity_ || gray_history_.size() != capacity) {
+        gray_history_.assign(capacity, GrayHistoryEntry{});
+        history_capacity_ = capacity;
+        history_next_ = 0;
+        history_count_ = 0;
+        for (auto& entry : gray_history_) {
+            entry.width = width;
+            entry.height = height;
+            entry.pixels.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+        }
+    }
+
+    GrayHistoryEntry& slot = gray_history_[history_next_];
+    const auto row_bytes_to_copy = std::min(row_bytes, static_cast<std::size_t>(width));
+    for (int row = 0; row < height; ++row) {
+        std::memcpy(slot.pixels.data() + static_cast<std::size_t>(row) * static_cast<std::size_t>(width),
+                    data + static_cast<std::size_t>(row) * row_bytes, row_bytes_to_copy);
+    }
+    slot.width = width;
+    slot.height = height;
+    slot.valid = true;
+    history_next_ = (history_next_ + 1) % history_capacity_;
+    history_count_ = std::min(history_count_ + 1, history_capacity_);
 }
 
 ContactFeatures InkTrailContactEvidenceExtractor::extract(const FramePacket& frame, const PenObservation& pen) {
@@ -106,7 +152,7 @@ ContactFeatures InkTrailContactEvidenceExtractor::extract(const FramePacket& fra
         return features;
     }
 
-    const cv::Mat gray = grayscale(frame);
+    const cv::Mat gray = grayView(frame);
     int dark_samples = 0;
     int valid_samples = 0;
     float darkness_sum = 0.0F;
@@ -123,11 +169,9 @@ ContactFeatures InkTrailContactEvidenceExtractor::extract(const FramePacket& fra
         ++valid_samples;
         const float minimum = minimumIntensityNear(gray, sample, std::max(0, config_.sample_radius_px));
         float reference_minimum = 255.0F;
-        if (!gray_history_.empty() && gray_history_.front().width == gray.cols &&
-            gray_history_.front().height == gray.rows) {
-            const auto& reference = gray_history_.front();
-            const cv::Mat reference_view(reference.height, reference.width, CV_8UC1,
-                                         const_cast<unsigned char*>(reference.pixels.data()));
+        if (const auto* reference = oldestReference(gray.cols, gray.rows); reference != nullptr) {
+            const cv::Mat reference_view(reference->height, reference->width, CV_8UC1,
+                                         const_cast<unsigned char*>(reference->pixels.data()));
             reference_minimum = minimumIntensityNear(reference_view, sample, std::max(0, config_.sample_radius_px));
         }
         const float intensity_drop = reference_minimum - minimum;
@@ -140,23 +184,14 @@ ContactFeatures InkTrailContactEvidenceExtractor::extract(const FramePacket& fra
     }
 
     if (valid_samples == 0) {
+        // Keep the original semantics: a frame where nothing could be sampled does not become a
+        // reference frame, so the ring ages exactly like the old deque did.
         features.touch_score = 0.0F;
         features.evidence_confidence = 0.0F;
         return features;
     }
 
-    GrayHistoryEntry history_entry;
-    history_entry.width = gray.cols;
-    history_entry.height = gray.rows;
-    history_entry.pixels.resize(static_cast<std::size_t>(gray.cols) * static_cast<std::size_t>(gray.rows));
-    for (int y = 0; y < gray.rows; ++y) {
-        std::memcpy(history_entry.pixels.data() + static_cast<std::size_t>(y) * static_cast<std::size_t>(gray.cols),
-                    gray.ptr<unsigned char>(y), static_cast<std::size_t>(gray.cols));
-    }
-    gray_history_.push_back(std::move(history_entry));
-    while (static_cast<int>(gray_history_.size()) > std::max(2, config_.reference_history_frames)) {
-        gray_history_.pop_front();
-    }
+    pushReference(gray.ptr<unsigned char>(0), gray.step, gray.cols, gray.rows);
 
     const float dark_ratio = static_cast<float>(dark_samples) / static_cast<float>(valid_samples);
     const float mean_darkness = darkness_sum / static_cast<float>(valid_samples);

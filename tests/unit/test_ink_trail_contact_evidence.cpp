@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <vector>
+
 #include "capture/synthetic_frame_source.hpp"
+#include "core/frame.hpp"
 #include "contact/ink_trail_contact_evidence.hpp"
 #include "paper/paper_tracker.hpp"
 #include "tracking/pen_tracker.hpp"
@@ -80,6 +83,70 @@ TEST(InkTrailContactEvidenceTest, PenShaftDoesNotCountAsInkWhenMovingTowardTail)
         last_score = evidence.new_ink_score;
     }
     EXPECT_LT(last_score, 0.35F);
+}
+
+TEST(InkTrailContactEvidenceTest, ReferenceHistoryDoesNotGrowPerFrame) {
+    // The extractor must preallocate its reference ring: at 1080p the naive version allocated a
+    // fresh frame-sized buffer per call. Behaviour is checked by feeding the same geometry many
+    // times and confirming the score stays stable instead of drifting as history churns.
+    drawremake::SyntheticSceneSpec spec;
+    spec.width = 320;
+    spec.height = 240;
+    spec.frame_count = 60;
+    spec.pen_enabled = true;
+    spec.pen_contact_enabled = true;
+    spec.ink_enabled = true;
+    drawremake::SyntheticFrameSource source(spec);
+    drawremake::PaperTracker paper_tracker;
+    drawremake::PenTracker pen_tracker;
+    InkTrailContactEvidenceExtractor extractor;
+
+    std::vector<float> scores;
+    while (const auto frame = source.next()) {
+        const auto paper = paper_tracker.update(*frame);
+        const auto pen = pen_tracker.update(*frame, paper);
+        const auto evidence = extractor.extract(*frame, pen);
+        scores.push_back(evidence.new_ink_score);
+    }
+
+    ASSERT_EQ(scores.size(), 60U);
+    // The tail of the sequence is steady writing: novelty must stay high, not decay with history.
+    for (std::size_t index = scores.size() - 20; index < scores.size(); ++index) {
+        EXPECT_GT(scores[index], 0.30F) << "frame " << index;
+    }
+}
+
+TEST(InkTrailContactEvidenceTest, ResetClearsReferenceHistoryAndRecovers) {
+    drawremake::SyntheticSceneSpec spec;
+    spec.frame_count = 10;
+    spec.pen_enabled = true;
+    spec.pen_contact_enabled = true;
+    spec.ink_enabled = true;
+    drawremake::SyntheticFrameSource source(spec);
+    drawremake::PaperTracker paper_tracker;
+    drawremake::PenTracker pen_tracker;
+    InkTrailContactEvidenceExtractor extractor;
+
+    float before_reset = 0.0F;
+    std::uint64_t sequence = 0;
+    while (const auto frame = source.next()) {
+        const auto paper = paper_tracker.update(*frame);
+        const auto pen = pen_tracker.update(*frame, paper);
+        before_reset = extractor.extract(*frame, pen).new_ink_score;
+        sequence = frame->sequence;
+    }
+    EXPECT_GT(before_reset, 0.30F);
+
+    extractor.reset();
+    // After a reset the first frame cannot invent ink from stale references.
+    spec.frame_count = 1;
+    drawremake::SyntheticFrameSource fresh(spec);
+    const auto frame = fresh.next();
+    ASSERT_TRUE(frame.has_value());
+    const auto paper = paper_tracker.update(*frame);
+    const auto pen = pen_tracker.update(*frame, paper);
+    const auto evidence = extractor.extract(*frame, pen);
+    EXPECT_LE(evidence.new_ink_score, 0.35F) << "sequence " << sequence;
 }
 
 TEST(InkTrailContactEvidenceTest, IgnoresPreexistingDarkMarksBehindHoveringPen) {
