@@ -116,8 +116,7 @@ def summarize(errors, scores, hidden, frames=None):
 
 def false_alarms(model, clip):
     """Scores on frames certified to hold no instrument: any score above the threshold is a ghost tip."""
-    values = [detect(model, crop_of(clip, i)[0])[0] for i in sorted(clip.frames)
-              if data.in_ranges(i, clip.negative_ranges)]
+    values = [detect(model, crop_of(clip, i)[0])[0] for i in clip.negative_eval_sequences]
     if not values:
         return None
     return {'frames': len(values), 'max_score': round(max(values), 3),
@@ -132,7 +131,7 @@ def summarize_probe(errors, scores):
 
 def synthetic_probe(model, clip, count=48, seed=11):
     """Exact-truth check on pen-free backgrounds, with the same synthetic geometry in every exposure."""
-    if not clip.negatives():
+    if not clip.negatives('eval'):
         return None
     base = data.synthetic_samples(clip, count, seed, gain=1.0)
     probes = {}
@@ -185,6 +184,11 @@ def main():
     parser.add_argument('--seed', type=int, default=7)
     args = parser.parse_args()
 
+    basenames = [os.path.basename(video) for video, _ in args.clip]
+    duplicated = sorted({name for name in basenames if basenames.count(name) > 1})
+    if duplicated:
+        raise ValueError(f'clips com basename duplicado {duplicated}: identidade de clip ambígua; '
+                         'renomeie os arquivos para que holdout e proveniência sejam corretos')
     torch.manual_seed(args.seed)
     torch.set_num_threads(8)
     clips = [data.Clip(video, annotations, holdout=os.path.basename(video) in args.holdout)
@@ -240,7 +244,9 @@ def main():
         entry['false_alarms'] = false_alarms(model, clip)
         entry['exposure_probe'] = exposure_probe(model, clip)
         entry['synthetic_probe'] = synthetic_probe(model, clip)
-        report[clip.name] = {'holdout': clip.holdout, **entry}
+        report[clip.name] = {'holdout': clip.holdout,
+                             'negative_frames': {'train': len(clip.negative_train_sequences),
+                                                 'eval': len(clip.negative_eval_sequences)}, **entry}
 
     torch.save(model.state_dict(), os.path.splitext(args.output)[0] + '.pt')
     model_cpu = model.to('cpu').eval()

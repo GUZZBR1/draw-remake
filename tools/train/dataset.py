@@ -57,6 +57,25 @@ def in_ranges(sequence, ranges):
     return any(a <= sequence <= b for a, b in ranges)
 
 
+def partition_negative_sequences(ranges, protected=()):
+    """Certified pen-free frames serve two incompatible roles: training backgrounds and
+    false-alarm evaluation. Split every range contiguously — first half trains, second
+    half evaluates — and force anything inside a protected (val/test) range into
+    evaluation, so evaluation never measures a frame the model trained on. A single-frame
+    range is entirely reserved for evaluation. Frames inside one range are near-duplicates,
+    so this is the minimum honesty bar; disjoint ranges across the session are better."""
+    train, eval_ = set(), set()
+    for a, b in ranges:
+        sequences = list(range(a, b + 1))
+        half = len(sequences) // 2
+        for index, sequence in enumerate(sequences):
+            if index >= half or in_ranges(sequence, protected):
+                eval_.add(sequence)
+            else:
+                train.add(sequence)
+    return sorted(train), sorted(eval_)
+
+
 def load_frames(video, wanted):
     capture = cv2.VideoCapture(video)
     frames, index = {}, 0
@@ -85,6 +104,13 @@ class Clip:
         height, width = next(iter(self.frames.values())).shape[:2]
         region = meta.get('region')
         self.region = tuple(v * SCALE for v in region) if region else (0, 0, width, height)
+        protected = [r for name in ('val', 'test') for r in self.splits.get(name, [])]
+        train_neg, eval_neg = partition_negative_sequences(self.negative_ranges, protected)
+        if holdout:  # a held-out clip never trains: every certified negative is evaluation-only
+            eval_neg = sorted(set(train_neg) | set(eval_neg))
+            train_neg = []
+        self.negative_train_sequences = train_neg
+        self.negative_eval_sequences = eval_neg
 
     def block(self, name):
         """Labelled records of a split. A held-out clip is never trained on: all of it is 'test'."""
@@ -94,9 +120,11 @@ class Clip:
             return self.records if name == 'train' else []
         return [r for r in self.records if in_ranges(r['sequence'], self.splits.get(name, []))]
 
-    def negatives(self):
-        """Frames certified to contain no instrument."""
-        return [self.frames[i] for i in sorted(self.frames) if in_ranges(i, self.negative_ranges)]
+    def negatives(self, purpose='train'):
+        """Frames certified to contain no instrument, partitioned by purpose: 'train' frames may be
+        trained on, 'eval' frames are reserved for false-alarm and synthetic-probe evaluation."""
+        sequences = self.negative_train_sequences if purpose == 'train' else self.negative_eval_sequences
+        return [self.frames[i] for i in sequences]
 
 
 Domain = namedtuple('Domain', 'positives negatives region')  # one recording as the sampler sees it
@@ -198,7 +226,7 @@ class Sampler:
             train = clip.block('train')
             positives = [(clip.frames[r['sequence']], np.array(r['tip_image']) * SCALE, r.get('contact'))
                          for r in train if r.get('visibility') == 'visible']
-            negatives = clip.negatives() + [clip.frames[r['sequence']] for r in train
+            negatives = clip.negatives('train') + [clip.frames[r['sequence']] for r in train
                                             if r.get('visibility') == 'absent']
             if positives or negatives:
                 self.domains.append(Domain(positives, negatives, clip.region))
@@ -230,7 +258,7 @@ class Sampler:
 
 def synthetic_samples(clip, count, seed, gain=None):
     """Exact-truth probes: synthetic instruments over one recording's certified pen-free frames."""
-    domain = Domain([], clip.negatives(), clip.region)
+    domain = Domain([], clip.negatives('eval'), clip.region)
     rng = np.random.default_rng(seed)
     out = []
     for _ in range(count):
