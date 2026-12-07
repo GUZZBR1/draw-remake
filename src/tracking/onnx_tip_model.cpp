@@ -23,8 +23,10 @@ struct OnnxTipModel::Impl {
     std::unique_ptr<Ort::Session> session;
     Ort::MemoryInfo memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
     cv::Mat half;
+    cv::Mat prev_frame;
     std::vector<float> input;
     bool roi_softmax_mode = false;
+    int input_channels = 3;
 };
 
 OnnxTipModel::OnnxTipModel(const std::string& path, const int threads) : impl_(std::make_unique<Impl>()) {
@@ -32,6 +34,12 @@ OnnxTipModel::OnnxTipModel(const std::string& path, const int threads) : impl_(s
     options.SetIntraOpNumThreads(threads);
     options.SetInterOpNumThreads(1);
     impl_->session = std::make_unique<Ort::Session>(impl_->environment, path.c_str(), options);
+    if (impl_->session->GetInputCount() >= 1) {
+        const auto shape = impl_->session->GetInputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape();
+        if (shape.size() >= 2 && shape[1] == 6) {
+            impl_->input_channels = 6;
+        }
+    }
     if (impl_->session->GetOutputCount() >= 2) {
         Ort::AllocatorWithDefaultOptions alloc;
         const auto name0 = impl_->session->GetOutputNameAllocated(0, alloc);
@@ -73,21 +81,34 @@ std::optional<TipPeak> OnnxTipModel::locate(const FramePacket& frame, const TipR
     }
 
     const auto plane = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
-    impl_->input.resize(3 * plane);
+    const bool two_frame = (impl_->input_channels == 6 && impl_->roi_softmax_mode);
+    impl_->input.resize(static_cast<std::size_t>(two_frame ? 6 : 3) * plane);
     const bool rgb = frame.format == PixelFormat::Rgb8;
-    for (int y = 0; y < height; ++y) {
-        const auto* row = patch.ptr<unsigned char>(y);
-        for (int x = 0; x < width; ++x) {
-            const auto index = static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x);
-            for (int channel = 0; channel < 3; ++channel) {
-                const int source = rgb ? 2 - channel : channel;
-                impl_->input[static_cast<std::size_t>(channel) * plane + index] =
-                    static_cast<float>(row[x * 3 + source]) / 255.0F;
+    auto fill_channels = [&](const cv::Mat& src, const int channel_offset) {
+        for (int y = 0; y < height; ++y) {
+            const auto* row = src.ptr<unsigned char>(y);
+            for (int x = 0; x < width; ++x) {
+                const auto index = static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x);
+                for (int channel = 0; channel < 3; ++channel) {
+                    const int source = rgb ? 2 - channel : channel;
+                    impl_->input[static_cast<std::size_t>(channel_offset + channel) * plane + index] =
+                        static_cast<float>(row[x * 3 + source]) / 255.0F;
+                }
             }
         }
+    };
+    if (two_frame) {
+        const bool has_prev = !impl_->prev_frame.empty() && impl_->prev_frame.cols == frame.width &&
+                              impl_->prev_frame.rows == frame.height;
+        const cv::Mat prev_patch = has_prev ? impl_->prev_frame(cv::Rect(region.x, region.y, width, height)) : patch;
+        fill_channels(prev_patch, 0);
+        fill_channels(patch, 3);
+        view.copyTo(impl_->prev_frame);
+    } else {
+        fill_channels(patch, 0);
     }
 
-    const std::array<std::int64_t, 4> shape{1, 3, height, width};
+    const std::array<std::int64_t, 4> shape{1, two_frame ? 6 : 3, height, width};
     const auto tensor = Ort::Value::CreateTensor<float>(impl_->memory, impl_->input.data(), impl_->input.size(),
                                                         shape.data(), shape.size());
     const char* input_names[] = {"image"};
