@@ -467,7 +467,7 @@ PenObservation PenTracker::update(const FramePacket& frame, const PaperState& pa
         if (acquireFromDetection(frame, gray, paper, config_, detector_, redetected_template, redetected_width,
                                  redetected_height, redetected_tip, redetected_axis, redetected_confidence)) {
             const float speed = std::hypot(velocity_px_per_second_.x, velocity_px_per_second_.y);
-            const float occlusion_seconds = static_cast<float>(static_cast<double>(coast_frames_) * last_dt_seconds_);
+            const float occlusion_seconds = static_cast<float>(frameDeltaSeconds(frame.timestamp_ns, last_timestamp_ns_));
             const float allowed_jump = std::min(config_.max_reacquisition_jump_px,
                                                 42.0F + speed * occlusion_seconds + 8.0F * static_cast<float>(coast_frames_));
             const float jump = std::min(std::hypot(redetected_tip.x - predicted.x, redetected_tip.y - predicted.y),

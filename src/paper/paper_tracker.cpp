@@ -118,8 +118,7 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
     int lines_with_step = 0;
     for (int line = 0; line < kLines; ++line) {
         const int offset = first + (last - first) * line / std::max(1, kLines - 1);
-        double previous = -1.0;
-        double biggest = 0.0;
+        std::vector<double> profile(static_cast<std::size_t>(band) + 1U);
         for (int step = 0; step <= band; ++step) {
             int x = 0;
             int y = 0;
@@ -129,13 +128,33 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
                 case 2: x = width - 1 - step; y = offset; break;
                 default: x = offset; y = height - 1 - step; break;
             }
-            const double value = static_cast<double>(gray.at<unsigned char>(y, x));
-            if (previous >= 0.0) {
-                biggest = std::max(biggest, std::abs(value - previous));
-            }
-            previous = value;
+            profile[static_cast<std::size_t>(step)] = static_cast<double>(gray.at<unsigned char>(y, x));
         }
-        if (biggest >= 40.0) {
+
+        // Blur distributes the same physical step over several pixels, so a largest adjacent-pixel
+        // jump is the wrong measurement. Compare samples a few pixels apart for local coherence,
+        // and also compare the outer and inner ends of the strip: a real margin has background on
+        // one side and paper on the other, while a cut sheet reads as paper throughout the band.
+        // The separated-difference floor keeps a slow illumination gradient across a cut sheet
+        // from masquerading as an edge.
+        const int separation = std::clamp((band + 3) / 4, 1, 6);
+        double biggest_separated = 0.0;
+        for (int start = 0; start + separation <= band; ++start) {
+            biggest_separated =
+                std::max(biggest_separated,
+                         std::abs(profile[static_cast<std::size_t>(start + separation)] -
+                                  profile[static_cast<std::size_t>(start)]));
+        }
+        const int end_samples = band >= 5 ? 3 : 1;
+        double outside_sum = 0.0;
+        double inside_sum = 0.0;
+        for (int index = 0; index < end_samples; ++index) {
+            outside_sum += profile[static_cast<std::size_t>(index)];
+            inside_sum += profile[static_cast<std::size_t>(band - index)];
+        }
+        const double endpoint_contrast =
+            std::abs(inside_sum - outside_sum) / static_cast<double>(end_samples);
+        if (endpoint_contrast >= 40.0 && biggest_separated >= 20.0) {
             ++lines_with_step;
         }
     }

@@ -1,19 +1,26 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <optional>
 
+#include <opencv2/imgproc.hpp>
+
+#include "capture/opencv_frame_adapter.hpp"
 #include "capture/synthetic_frame_source.hpp"
+#include "core/homography.hpp"
 #include "paper/paper_tracker.hpp"
 #include "tracking/pen_detector.hpp"
 #include "tracking/pen_tracker.hpp"
 
 namespace {
 
+using drawremake::FramePacket;
 using drawremake::PaperTracker;
 using drawremake::PenTracker;
 using drawremake::PenTrackerConfig;
 using drawremake::PenTrackingState;
 using drawremake::Point2f;
+using drawremake::Quad;
 using drawremake::SyntheticFrameSource;
 using drawremake::SyntheticSceneSpec;
 
@@ -207,6 +214,68 @@ TEST(PenTrackerTest, KeepsTrackingThroughFastInitialMotion) {
         }
     }
     EXPECT_EQ(visible_tracking_frames, spec.frame_count);
+}
+
+FramePacket makeControlledPenFrame(std::uint64_t sequence, const std::optional<Point2f>& tip) {
+    constexpr int width = 640;
+    constexpr int height = 480;
+    cv::Mat image(height, width, CV_8UC3, cv::Scalar(52, 56, 61));
+    cv::rectangle(image, cv::Rect(80, 60, 480, 360), cv::Scalar(238, 241, 244), cv::FILLED);
+    if (tip.has_value()) {
+        const cv::Point2f cv_tip(tip->x, tip->y);
+        const cv::Point2f tail(tip->x + 43.0F, tip->y - 64.0F);
+        cv::line(image, tail, cv_tip, cv::Scalar(118, 42, 28), 8, cv::LINE_AA);
+        cv::line(image, tail, cv_tip, cv::Scalar(170, 75, 45), 3, cv::LINE_AA);
+        cv::circle(image, cv_tip, 3, cv::Scalar(18, 18, 18), cv::FILLED, cv::LINE_AA);
+    }
+    const auto timestamp = static_cast<drawremake::TimestampNs>((sequence * 1'000'000'000ULL) / 60ULL);
+    return drawremake::capture_detail::framePacketFromMat(sequence, timestamp, image);
+}
+
+drawremake::PaperState controlledPaperState() {
+    const Quad corners{{{80.0F, 60.0F}, {560.0F, 60.0F}, {560.0F, 420.0F}, {80.0F, 420.0F}}};
+    const Quad unit{{{0.0F, 0.0F}, {1.0F, 0.0F}, {1.0F, 1.0F}, {0.0F, 1.0F}}};
+    drawremake::PaperState paper;
+    paper.status = drawremake::PaperStatus::Locked;
+    paper.corners_image = corners;
+    paper.image_to_normalized = drawremake::Homography::fromPointCorrespondences(corners, unit);
+    paper.confidence = 1.0F;
+    return paper;
+}
+
+TEST(PenTrackerTest, ReacquisitionDoesNotDoubleCountTheOcclusionDuration) {
+    // At 60 fps the pen moves 15 px/frame before disappearing for one frame. When it reappears
+    // on the second coasting frame, the timestamp delta since the last match is already ~33 ms.
+    // Multiplying that interval by the number of coasting frames counts the occlusion twice and
+    // inflates the allowed jump from about 80 px to over 100 px. The reappearing candidate below
+    // is deliberately between those radii and must stay rejected.
+    PenTrackerConfig config;
+    config.assisted_tip_normalized.reset();
+    config.automatic_acquisition = true;
+    config.reacquisition_scan_interval_frames = 1;
+    PenTracker tracker(config);
+    const auto paper = controlledPaperState();
+
+    const auto update = [&tracker, &paper](std::uint64_t sequence, const std::optional<Point2f>& tip) {
+        const auto frame = makeControlledPenFrame(sequence, tip);
+        return tracker.update(frame, paper);
+    };
+
+    ASSERT_TRUE(update(0, Point2f{240.0F, 240.0F}).tip_visible);
+    ASSERT_TRUE(update(1, Point2f{255.0F, 240.0F}).tip_visible);
+    ASSERT_TRUE(update(2, Point2f{270.0F, 240.0F}).tip_visible);
+    ASSERT_TRUE(update(3, Point2f{285.0F, 240.0F}).tip_visible);
+
+    const auto hidden = update(4, std::nullopt);
+    ASSERT_EQ(hidden.status, PenTrackingState::Coasting);
+    ASSERT_FALSE(hidden.tip_visible);
+
+    // Same horizontal position as uninterrupted motion, but 90 px lower than predicted. The jump
+    // is large enough to reject honestly, while the old double-counted radius wrongly accepted it.
+    const auto reappeared = update(5, Point2f{330.0F, 330.0F});
+    EXPECT_EQ(reappeared.status, PenTrackingState::Coasting);
+    EXPECT_FALSE(reappeared.tip_visible)
+        << "a candidate outside the real occlusion radius must not replace the tip template";
 }
 
 TEST(PenTrackerTest, ReacquiresAfterTemporaryOcclusion) {

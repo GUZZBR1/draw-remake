@@ -45,13 +45,19 @@ float bilinear(const FramePacket& frame, float x, float y) {
     return top * (1.0F - fy) + bottom * fy;
 }
 
+enum class EdgeCandidatePreference {
+    Strongest,
+    ClosestToPrevious,
+};
+
 // Deterministic consensus line fit of normal offset as a function of position along the side.
 std::optional<Line> fitSide(const FramePacket& frame,
                             const Point2f& a,
                             const Point2f& b,
                             const EdgeQuadTrackerConfig& config,
                             const int radius_px,
-                            float& support) {
+                            float& support,
+                            const EdgeCandidatePreference preference) {
     support = 0.0F;
     const float length = std::hypot(b.x - a.x, b.y - a.y);
     if (!(length > 16.0F)) {
@@ -81,11 +87,22 @@ std::optional<Line> fitSide(const FramePacket& frame,
         // A gradient needs kGradientSpan samples after the edge, so the usable offsets are
         // [first, first + profile_size - kGradientSpan].
         float best_drop = config.min_edge_contrast;
+        float best_distance = static_cast<float>(radius + kGradientSpan + 1);
         int best = -1;
         for (int i = 0; i + kGradientSpan < profile_size; ++i) {
             const float drop = profile[static_cast<std::size_t>(i)] - profile[static_cast<std::size_t>(i + kGradientSpan)];
-            if (drop > best_drop) {
+            const float candidate_offset = static_cast<float>(first + i + kGradientSpan / 2);
+            bool better = false;
+            if (preference == EdgeCandidatePreference::Strongest) {
+                better = drop > best_drop;
+            } else if (drop > config.min_edge_contrast) {
+                const float distance = std::abs(candidate_offset);
+                better = distance < best_distance - 1.0e-3F ||
+                         (std::abs(distance - best_distance) <= 1.0e-3F && drop > best_drop);
+            }
+            if (better) {
                 best_drop = drop;
+                best_distance = std::abs(candidate_offset);
                 best = i;
             }
         }
@@ -185,10 +202,10 @@ std::optional<Line> fitSide(const FramePacket& frame,
                 {b.x + normal.x * (intercept + slope), b.y + normal.y * (intercept + slope)}};
 }
 
-// A line found in the WIDE window is only allowed to replace a side if it actually separates the
-// sheet from what is behind it: paper (bright) on the inside, background (dark) on the outside.
-// The wide window reaches printed content inside the sheet - a ruled line, a logo, a table - and
-// such a line has paper on BOTH sides, which is what distinguishes it from the physical edge.
+// A line is only allowed to replace a side if it actually separates the sheet from what is
+// behind it: paper (bright) on the inside, background (dark) on the outside. Either search window
+// can reach printed content inside the sheet - a ruled line, a logo, a table - and such a line
+// has paper on BOTH sides, which is what distinguishes it from the physical edge.
 //
 // Measured: a printed line 34 px inside the sheet crossing the top edge survived the shadow that
 // hid the real edge, the fit locked onto the print, and once the shadow lifted the real edge was
@@ -254,6 +271,38 @@ bool separatesSheetFromBackground(const FramePacket& frame, const Point2f& a, co
                                   mean_outside + kMinimumInsideOverOutside);
 }
 
+// Fit a side and admit only a line that is the physical paper/background transition. Strongest
+// gradient is tried first because it is the least noise-sensitive under motion. When that line is
+// print rather than the border, also try the edge candidate nearest the previous geometry: a
+// static or slowly moving sheet normally has its real border there, while the high-contrast print
+// is farther inside the page.
+std::optional<Line> fitValidatedSide(const FramePacket& frame,
+                                     const Point2f& a,
+                                     const Point2f& b,
+                                     const EdgeQuadTrackerConfig& config,
+                                     const int radius_px,
+                                     float& support) {
+    support = 0.0F;
+    float strongest_support = 0.0F;
+    const auto strongest = fitSide(frame, a, b, config, radius_px, strongest_support,
+                                   EdgeCandidatePreference::Strongest);
+    if (strongest.has_value() && strongest_support >= config.min_side_support &&
+        separatesSheetFromBackground(frame, a, b, *strongest, kSheetProbeInset)) {
+        support = strongest_support;
+        return strongest;
+    }
+
+    float nearest_support = 0.0F;
+    const auto nearest = fitSide(frame, a, b, config, radius_px, nearest_support,
+                                 EdgeCandidatePreference::ClosestToPrevious);
+    if (nearest.has_value() && nearest_support >= config.min_side_support &&
+        separatesSheetFromBackground(frame, a, b, *nearest, kSheetProbeInset)) {
+        support = nearest_support;
+        return nearest;
+    }
+    return std::nullopt;
+}
+
 std::optional<Point2f> intersect(const Line& first, const Line& second) {
     const Point2f r{first.b.x - first.a.x, first.b.y - first.a.y};
     const Point2f s{second.b.x - second.a.x, second.b.y - second.a.y};
@@ -296,7 +345,7 @@ std::optional<EdgeQuadFit> trackQuadEdges(const FramePacket& frame,
                 const Point2f& a = fit.corners[side];
                 const Point2f& b = fit.corners[(side + 1) % 4];
                 float support = 0.0F;
-                auto line = fitSide(frame, a, b, config, radius_px, support);
+                auto line = fitValidatedSide(frame, a, b, config, radius_px, support);
                 // A side this window cannot corroborate still gets the wide window before its old
                 // line is kept: rotation moves ONE side out of the close window at a time, and
                 // keeping that line left the tracked quad frozen on the stale edge for as long as
@@ -305,11 +354,10 @@ std::optional<EdgeQuadFit> trackQuadEdges(const FramePacket& frame,
                 if (widen_missing && (!line.has_value() || support < config.min_side_support) &&
                     radius_px < kMaxRadius) {
                     float wide_support = 0.0F;
-                    const auto wide = fitSide(frame, a, b, config, kMaxRadius, wide_support);
+                    const auto wide = fitValidatedSide(frame, a, b, config, kMaxRadius, wide_support);
                     // Only accept it if it is the sheet/desk transition and not printed content
                     // inside the sheet; otherwise keep the calibrated line and stay degraded.
-                    if (wide.has_value() && wide_support >= config.min_side_support &&
-                        separatesSheetFromBackground(frame, a, b, *wide, kSheetProbeInset)) {
+                    if (wide.has_value() && wide_support >= config.min_side_support) {
                         line = wide;
                         support = wide_support;
                     }

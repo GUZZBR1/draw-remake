@@ -626,7 +626,8 @@ namespace {
 // A white sheet on a grey desk with an optional dark printed border a fixed distance inside the
 // sheet. The printed line has more contrast against the white paper than the paper does against
 // the desk, which is what let the wide search window latch onto it.
-FramePacket makeFramedSheet(std::uint64_t sequence, float rotation_deg, bool with_print) {
+FramePacket makeFramedSheet(std::uint64_t sequence, float rotation_deg, bool with_print,
+                            double print_inset = 34.0) {
     constexpr int width = 640;
     constexpr int height = 480;
     std::vector<std::byte> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height),
@@ -665,8 +666,8 @@ FramePacket makeFramedSheet(std::uint64_t sequence, float rotation_deg, bool wit
         }
     }
     if (with_print) {
-        // Draw the printed border as a closed polyline 34 px inside the physical edge.
-        constexpr double inset = 34.0;
+        // Draw the printed border as a closed polyline inside the physical edge.
+        const double inset = print_inset;
         std::array<Point2f, 5> path{};
         for (int index = 0; index < 4; ++index) {
             const double x = local_x[index] - (local_x[index] > 0 ? inset : -inset);
@@ -741,6 +742,32 @@ TEST(PaperTrackerTest, PrintedFrameInsideTheSheetDoesNotCaptureTheEdges) {
                                        state.corners_image[corner].y - truth[corner].y);
         // 34 px is the distance to the print; anything near it means the print was picked up.
         EXPECT_LT(error, 10.0F) << "corner " << corner << " followed the printed border, not the sheet edge";
+    }
+}
+
+TEST(PaperTrackerTest, PrintedFrameInsideTheCloseWindowDoesNotCaptureTheEdges) {
+    // Regression for the close-search hijack: a printed border 16 px inside the sheet is within
+    // the close radius (24 px) and has far more contrast than the sheet/desk step. Consensus alone
+    // is not enough here: the candidate still has to separate paper from background. If the print
+    // wins, the exported page silently shrinks even though the physical sheet never moved.
+    PaperTrackerConfig config;
+    config.detection_interval_frames = 5;
+    config.consecutive_detections_required = 3;
+    PaperTracker tracker(config);
+
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 16; ++sequence) {
+        state = tracker.update(makeFramedSheet(sequence, 0.0F, true, 16.0));
+    }
+    ASSERT_TRUE(state.image_to_normalized.has_value());
+    ASSERT_EQ(state.status, PaperStatus::Locked);
+
+    const Quad truth = framedSheetTruth(0.0F);
+    for (std::size_t corner = 0; corner < 4; ++corner) {
+        const float error = std::hypot(state.corners_image[corner].x - truth[corner].x,
+                                       state.corners_image[corner].y - truth[corner].y);
+        EXPECT_LT(error, 10.0F)
+            << "corner " << corner << " moved toward the printed frame inside the close window";
     }
 }
 
@@ -984,6 +1011,36 @@ FramePacket makeDeskWithSheet(std::uint64_t sequence, int left, int top, int rig
                                    PixelFormat::Gray8, std::move(pixels));
 }
 
+// Same fixture, but the left paper/desk transition is spread over several pixels. This is what a
+// slightly defocused narrow margin looks like in the original frame: the total contrast is large,
+// yet no single pair of neighbouring pixels has a 40-level jump.
+FramePacket makeDeskWithBlurredLeftSheet(std::uint64_t sequence, int left, int top, int right, int bottom,
+                                         int width, int height) {
+    std::vector<std::byte> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height),
+                                  std::byte{70});
+    for (int y = std::max(0, top); y < std::min(height, bottom); ++y) {
+        for (int x = std::max(0, left); x < std::min(width, right); ++x) {
+            pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                   static_cast<std::size_t>(x)] = std::byte{240};
+        }
+    }
+
+    // For left=6 the intensity rises from 70 to 240 between x=2 and x=8 inclusive. The largest
+    // adjacent step is therefore about 28 levels even though the coherent transition is 170.
+    const int ramp_first = left - 4;
+    const int ramp_last = left + 2;
+    for (int y = std::max(0, top); y < std::min(height, bottom); ++y) {
+        for (int x = std::max(0, ramp_first); x <= std::min(width - 1, ramp_last); ++x) {
+            const double t = static_cast<double>(x - ramp_first) / static_cast<double>(ramp_last - ramp_first);
+            const auto value = static_cast<std::uint8_t>(std::lround(70.0 + 170.0 * t));
+            pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                   static_cast<std::size_t>(x)] = std::byte{value};
+        }
+    }
+    return FramePacket::fromVector(sequence, static_cast<std::int64_t>(sequence) * 1'000'000, width, height,
+                                   PixelFormat::Gray8, std::move(pixels));
+}
+
 }  // namespace
 
 TEST(PaperTrackerTest, SheetLeavingTheFrameIsNotTreatedAsAWholeSheet) {
@@ -1053,6 +1110,22 @@ TEST(PaperTrackerTest, SheetWhollyInsideWithANarrowMarginIsStillLocked) {
             << "left margin " << test.left_margin << " px: the sheet is wholly inside the frame";
         EXPECT_EQ(state.status, PaperStatus::Locked) << "left margin " << test.left_margin << " px";
     }
+}
+
+TEST(PaperTrackerTest, SheetWhollyInsideWithABlurredNarrowMarginIsStillLocked) {
+    // Regression for the narrow-margin rejection: the original image has a real 170-level
+    // paper/desk transition, but blur spreads it over six pixels so no adjacent-pixel jump reaches
+    // 40. The margin is physically present and must not be classified as a cut sheet.
+    constexpr int width = 1920;
+    constexpr int height = 1080;
+    PaperTracker tracker;
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+        state = tracker.update(makeDeskWithBlurredLeftSheet(sequence, 6, 120, 1560, 960, width, height));
+    }
+    EXPECT_TRUE(state.image_to_normalized.has_value())
+        << "a blurred but visible 6 px margin must not be treated as a cut";
+    EXPECT_EQ(state.status, PaperStatus::Locked);
 }
 
 TEST(PaperTrackerTest, SheetTouchingThreeBordersIsStillRejectedAsCropped) {
