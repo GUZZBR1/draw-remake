@@ -68,6 +68,12 @@ double quadRotationBetween(const Quad& from, const Quad& to) {
 // the contour as soon as any side showed a transition let the whole fragment through as if it were
 // the whole page.
 
+// Original-resolution evidence used only when a contour touches the frame border.
+struct OriginalValidationImages {
+    cv::Mat gray;
+    cv::Mat hsv;
+};
+
 // One run of contour points that sits on the same frame border.
 struct BorderContact {
     int edge = 0;              // 0 left, 1 top, 2 right, 3 bottom
@@ -75,21 +81,20 @@ struct BorderContact {
     int to_px = 0;
 };
 
-// Does one inward-looking intensity profile cross from the background side of the segmentation
-// threshold to the paper side? The frame edge itself must start as background: once the sheet is
+// Does one inward-looking intensity profile cross from the background class to the paper class?
+// The frame edge itself must start as background: once the sheet is
 // cropped, shading or print inside the sheet can produce the same magnitude of gradient, but it
 // does not prove that the camera can see the physical border.
 bool profileShowsBackgroundToPaperStep(const std::vector<double>& profile,
-                                       const double foreground_threshold) {
-    if (profile.size() < 5) {
+                                       const std::vector<std::uint8_t>& paper_profile) {
+    if (profile.size() < 5 || paper_profile.size() != profile.size()) {
         return false;
     }
     const int band = static_cast<int>(profile.size()) - 1;
 
     // Anchor the outside class at the frame edge, not just immediately before whatever gradient
     // was found. Without this, a dark printed rule inside a cropped sheet can impersonate the desk.
-    const double frame_edge_mean = (profile[0] + profile[1]) * 0.5;
-    if (frame_edge_mean >= foreground_threshold) {
+    if (paper_profile[0] != 0 || paper_profile[1] != 0) {
         return false;
     }
 
@@ -133,14 +138,18 @@ bool profileShowsBackgroundToPaperStep(const std::vector<double>& profile,
     }
     double outside_sum = 0.0;
     int outside_count = 0;
+    int outside_paper = 0;
     for (int index = std::max(0, first_rise - 2); index <= first_rise; ++index) {
         outside_sum += profile[static_cast<std::size_t>(index)];
+        outside_paper += paper_profile[static_cast<std::size_t>(index)] != 0 ? 1 : 0;
         ++outside_count;
     }
     double inside_sum = 0.0;
     int inside_count = 0;
+    int inside_paper = 0;
     for (int index = last_rise + 1; index <= std::min(band, last_rise + 3); ++index) {
         inside_sum += profile[static_cast<std::size_t>(index)];
+        inside_paper += paper_profile[static_cast<std::size_t>(index)] != 0 ? 1 : 0;
         ++inside_count;
     }
     const double outside_mean = outside_sum / static_cast<double>(outside_count);
@@ -162,7 +171,9 @@ bool profileShowsBackgroundToPaperStep(const std::vector<double>& profile,
     // Otsu, so low-exposure and light-desk scenes are evaluated by class membership rather than by
     // absolute brightness or a brightness ratio.
     constexpr double kMinimumCoherentStep = 20.0;
-    return outside_mean < foreground_threshold && inside_mean > foreground_threshold &&
+    const bool outside_is_background = outside_paper * 2 < outside_count;
+    const bool inside_is_paper = inside_paper * 2 >= inside_count;
+    return outside_is_background && inside_is_paper &&
            inside_mean - outside_mean >= kMinimumCoherentStep &&
            biggest_positive_separated >= kMinimumCoherentStep;
 }
@@ -175,6 +186,7 @@ bool profileShowsBackgroundToPaperStep(const std::vector<double>& profile,
 // 1920-wide frame was walked for 7 px in a 480-wide image, six real pixels, and never reached the
 // transition, so every narrow margin read as a cut.
 bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
+                                  const cv::Mat* hsv,
                                   const int edge,
                                   const int from_px,
                                   const int to_px,
@@ -216,6 +228,7 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
     for (int line = 0; line < kLines; ++line) {
         const int offset = first + (last - first) * line / std::max(1, kLines - 1);
         std::vector<double> profile(static_cast<std::size_t>(band) + 1U);
+        std::vector<std::uint8_t> paper_profile(static_cast<std::size_t>(band) + 1U);
         for (int step = 0; step <= band; ++step) {
             int x = 0;
             int y = 0;
@@ -226,9 +239,17 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
                 default: x = offset; y = height - 1 - step; break;
             }
             profile[static_cast<std::size_t>(step)] = static_cast<double>(gray.at<unsigned char>(y, x));
+            if (hsv != nullptr) {
+                const cv::Vec3b hsv_pixel = hsv->at<cv::Vec3b>(y, x);
+                paper_profile[static_cast<std::size_t>(step)] =
+                    hsv_pixel[2] >= kPaperValueMin && hsv_pixel[1] <= kPaperSaturationMax ? 1U : 0U;
+            } else {
+                paper_profile[static_cast<std::size_t>(step)] =
+                    gray.at<unsigned char>(y, x) > foreground_threshold ? 1U : 0U;
+            }
         }
 
-        if (profileShowsBackgroundToPaperStep(profile, foreground_threshold)) {
+        if (profileShowsBackgroundToPaperStep(profile, paper_profile)) {
             ++lines_with_step;
         }
     }
@@ -359,8 +380,8 @@ bool coincidesWithFrameBorder(const std::vector<cv::Point>& contour,
         touches_frame_edge = touches_frame_edge || length > 0;
     }
     if (touches_frame_edge) {
-        const cv::Mat& original = original_gray_provider();
-        if (original.empty()) {
+        const OriginalValidationImages& original = original_gray_provider();
+        if (original.gray.empty()) {
             return true;
         }
         // The mask touches the frame edge. That can be a real crop - or an artefact of the
@@ -387,13 +408,14 @@ bool coincidesWithFrameBorder(const std::vector<cv::Point>& contour,
             if (list.empty()) {
                 // Degenerate: length recorded but no usable span. Fall back to the whole border.
                 explained = originalShowsSheetEdgeInSpan(
-                    original, edge, 0,
+                    original.gray, original.hsv.empty() ? nullptr : &original.hsv, edge, 0,
                     (edge == 0 || edge == 2) ? height - 1 : width - 1, contour_band, width, height,
                     foreground_threshold);
             } else {
                 for (const BorderContact& contact : list) {
-                    if (originalShowsSheetEdgeInSpan(original, edge, contact.from_px,
-                                                     contact.to_px, contour_band, width, height,
+                    if (originalShowsSheetEdgeInSpan(original.gray,
+                                                     original.hsv.empty() ? nullptr : &original.hsv,
+                                                     edge, contact.from_px, contact.to_px, contour_band, width, height,
                                                      foreground_threshold)) {
                         explained = true;
                         break;
@@ -527,13 +549,20 @@ Detection detectPaper(const FramePacket& frame,
     // Crop validation samples the ORIGINAL resolution. Color detection itself uses the low-chroma
     // HSV mask and does not need a full-frame grayscale conversion; pay that cost only in the rare
     // case where a contour touches the frame border and the margin/crop distinction is required.
-    cv::Mat validation_gray = gray;
-    const auto original_gray = [&]() -> const cv::Mat& {
-        if (validation_gray.empty()) {
-            cv::cvtColor(view, validation_gray,
-                         frame.format == PixelFormat::Bgr8 ? cv::COLOR_BGR2GRAY : cv::COLOR_RGB2GRAY);
+    OriginalValidationImages validation_images;
+    validation_images.gray = gray;
+    const auto original_validation_images = [&]() -> const OriginalValidationImages& {
+        if (frame.format != PixelFormat::Gray8) {
+            if (validation_images.gray.empty()) {
+                cv::cvtColor(view, validation_images.gray,
+                             frame.format == PixelFormat::Bgr8 ? cv::COLOR_BGR2GRAY : cv::COLOR_RGB2GRAY);
+            }
+            if (validation_images.hsv.empty()) {
+                cv::cvtColor(view, validation_images.hsv,
+                             frame.format == PixelFormat::Bgr8 ? cv::COLOR_BGR2HSV : cv::COLOR_RGB2HSV);
+            }
         }
-        return validation_gray;
+        return validation_images;
     };
 
     const double frame_area = static_cast<double>(processing.cols) * static_cast<double>(processing.rows);
@@ -569,8 +598,8 @@ Detection detectPaper(const FramePacket& frame,
             // Reject contours that trace the frame border: that is a segmentation failure (Otsu
             // on a featureless frame describes the whole image), never a sheet. Deliberately not
             // an area ceiling - a real sheet framed tightly against the edges is large too.
-            if (coincidesWithFrameBorder(contour, processing.cols, processing.rows, config, original_gray,
-                                     foreground_threshold)) {
+            if (coincidesWithFrameBorder(contour, processing.cols, processing.rows, config,
+                                         original_validation_images, foreground_threshold)) {
                 continue;
             }
 
@@ -594,7 +623,7 @@ Detection detectPaper(const FramePacket& frame,
         // Same criterion as the quad path: the frame itself must never become the sheet.
         if (fallback_source != nullptr &&
             coincidesWithFrameBorder(*fallback_source, processing.cols, processing.rows, config,
-                                     original_gray, foreground_threshold)) {
+                                     original_validation_images, foreground_threshold)) {
             best_corners.clear();
         }
         best_area = fallback_area;

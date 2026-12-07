@@ -1323,6 +1323,86 @@ TEST(PaperTrackerTest, CalibratedModeLocksOnALightDesk) {
     expectCornersNear(state.corners_image, base, 6.0F);
 }
 
+
+FramePacket makeColorSheetWithNarrowMargin(std::uint64_t sequence) {
+    constexpr int width = 640;
+    constexpr int height = 480;
+    constexpr int stride = width * 3;
+    std::vector<std::byte> pixels(static_cast<std::size_t>(stride) * static_cast<std::size_t>(height),
+                                  std::byte{45});
+    for (int y = 80; y < 400; ++y) {
+        for (int x = 2; x < 500; ++x) {
+            std::byte* pixel = pixels.data() + static_cast<std::ptrdiff_t>(y) * stride +
+                               static_cast<std::ptrdiff_t>(x) * 3;
+            pixel[0] = std::byte{175};
+            pixel[1] = std::byte{175};
+            pixel[2] = std::byte{175};
+        }
+    }
+    return FramePacket::fromVector(sequence, static_cast<drawremake::TimestampNs>(sequence) * 33'333'333,
+                                   width, height, PixelFormat::Bgr8, std::move(pixels), stride);
+}
+
+FramePacket makeCroppedColorSheetWithLowChromaShadow(std::uint64_t sequence) {
+    constexpr int width = 640;
+    constexpr int height = 480;
+    constexpr int stride = width * 3;
+    std::vector<std::byte> pixels(static_cast<std::size_t>(stride) * static_cast<std::size_t>(height));
+    const auto put = [&](int x, int y, std::uint8_t b, std::uint8_t g, std::uint8_t r) {
+        std::byte* pixel = pixels.data() + static_cast<std::ptrdiff_t>(y) * stride +
+                           static_cast<std::ptrdiff_t>(x) * 3;
+        pixel[0] = std::byte{b};
+        pixel[1] = std::byte{g};
+        pixel[2] = std::byte{r};
+    };
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            put(x, y, 45, 45, 45);
+        }
+    }
+    // The sheet runs off the left edge. The first visible columns are a low-chroma shadow: HSV
+    // value 155 / saturation about 33 passes the color-paper mask, while weighted grayscale is
+    // about 137 and therefore crosses the old grayscale-side cutoff into neutral paper at 175.
+    // The strip is narrow enough to sit inside the original-resolution crop-validation band.
+    for (int y = 80; y < 400; ++y) {
+        for (int x = 0; x < 500; ++x) {
+            if (x < 4) {
+                put(x, y, 155, 135, 135);
+            } else {
+                put(x, y, 175, 175, 175);
+            }
+        }
+    }
+    return FramePacket::fromVector(sequence, static_cast<drawremake::TimestampNs>(sequence) * 33'333'333,
+                                   width, height, PixelFormat::Bgr8, std::move(pixels), stride);
+}
+
+FramePacket makeSheetWithBrightSurroundings(std::uint64_t sequence) {
+    constexpr int width = 640;
+    constexpr int height = 480;
+    std::vector<std::byte> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height),
+                                  std::byte{100});
+    // A bright surface sits behind a narrow dark-desk strip outside the top and left edges. It is
+    // unrelated to the page boundary, but it lies inside the validator's 14 px outward probe band.
+    for (int y = 0; y < 92; ++y) {
+        for (int x = 190; x < 450; ++x) {
+            pixels[static_cast<std::size_t>(y) * width + static_cast<std::size_t>(x)] = std::byte{212};
+        }
+    }
+    for (int y = 130; y < 350; ++y) {
+        for (int x = 0; x < 152; ++x) {
+            pixels[static_cast<std::size_t>(y) * width + static_cast<std::size_t>(x)] = std::byte{212};
+        }
+    }
+    for (int y = 100; y < 380; ++y) {
+        for (int x = 160; x < 480; ++x) {
+            pixels[static_cast<std::size_t>(y) * width + static_cast<std::size_t>(x)] = std::byte{240};
+        }
+    }
+    return FramePacket::fromVector(sequence, static_cast<drawremake::TimestampNs>(sequence) * 33'333'333,
+                                   width, height, PixelFormat::Gray8, std::move(pixels));
+}
+
 TEST(PaperTrackerTest, PrintedFrameOnALightDeskDoesNotCaptureCalibratedEdges) {
     // The light-desk fix must not reopen the printed-frame hijack. The print is inside the close
     // search window and has much more local contrast than the 40-level paper/desk step, but it is
@@ -1343,6 +1423,50 @@ TEST(PaperTrackerTest, PrintedFrameOnALightDeskDoesNotCaptureCalibratedEdges) {
     ASSERT_TRUE(state.image_to_normalized.has_value());
     EXPECT_EQ(state.status, PaperStatus::Locked);
     expectCornersNear(state.corners_image, truth, 6.0F);
+}
+
+TEST(PaperTrackerTest, CroppedColorFrameWithLowChromaShadowIsNotTreatedAsWholeSheet) {
+    // HSV value is the brightest channel, not grayscale luma. This shaded strip is foreground in
+    // the color mask but dark enough in grayscale to impersonate desk when the validator uses the
+    // HSV cutoff against luma. It is still inside the cropped page, so no margin exists.
+    PaperTracker tracker;
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+        state = tracker.update(makeCroppedColorSheetWithLowChromaShadow(sequence));
+    }
+    EXPECT_FALSE(state.image_to_normalized.has_value());
+}
+
+TEST(PaperTrackerTest, ColorSheetWhollyInsideWithANarrowMarginIsStillLocked) {
+    // Positive control for the HSV crop check: the same class criteria that reject a cropped shadow
+    // must still accept a real desk-to-paper transition in color footage.
+    PaperTracker tracker;
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+        state = tracker.update(makeColorSheetWithNarrowMargin(sequence));
+    }
+    ASSERT_TRUE(state.image_to_normalized.has_value());
+    EXPECT_EQ(state.status, PaperStatus::Locked);
+}
+
+TEST(PaperTrackerTest, CalibratedModeToleratesBrightSurfacesBeyondTheDesk) {
+    // The physical edge is paper 240 against desk 100. A bright 212 surface starts eight pixels
+    // farther out along most of the top/left probes. That farther surface must not veto the clear
+    // near-boundary paper/desk step.
+    const Quad base{{{160.0F, 100.0F}, {480.0F, 100.0F}, {480.0F, 380.0F}, {160.0F, 380.0F}}};
+    PaperTrackerConfig config;
+    config.calibrated_corners_normalized = Quad{{{160.0F / 639.0F, 100.0F / 479.0F},
+                                                {480.0F / 639.0F, 100.0F / 479.0F},
+                                                {480.0F / 639.0F, 380.0F / 479.0F},
+                                                {160.0F / 639.0F, 380.0F / 479.0F}}};
+    PaperTracker tracker(config);
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+        state = tracker.update(makeSheetWithBrightSurroundings(sequence));
+    }
+    ASSERT_TRUE(state.image_to_normalized.has_value());
+    EXPECT_EQ(state.status, PaperStatus::Locked);
+    expectCornersNear(state.corners_image, base, 6.0F);
 }
 
 TEST(PaperTrackerTest, CalibratedModeRefindsASideUnderLowExposure) {

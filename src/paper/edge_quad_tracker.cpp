@@ -226,10 +226,9 @@ bool separatesSheetFromBackground(const FramePacket& frame,
     if (!(line_length > 16.0F)) {
         return false;
     }
-    // Probe a band on each side and take the BRIGHTEST sample, not the mean at one distance: a
-    // printed stroke is only a few px thick, so a single probe distance can land inside it and make
-    // print look like an edge (measured: a 5 px rule gave in=245 / out=5 with a 6 px inset, which
-    // is exactly what a real paper/desk step looks like).
+    // Probe a band on each side. A printed stroke is only a few px thick, so a single probe
+    // distance can land inside it and make print look like an edge (measured: a 5 px rule gave
+    // in=245 / out=5 with a 6 px inset, which is exactly what a real paper/desk step looks like).
     int separating_probes = 0;
     int samples = 0;
     constexpr int kProbes = 12;
@@ -238,15 +237,21 @@ bool separatesSheetFromBackground(const FramePacket& frame,
         const float t = 0.15F + 0.70F * static_cast<float>(index) / static_cast<float>(kProbes - 1);
         const Point2f base{line.a.x + (line.b.x - line.a.x) * t, line.a.y + (line.b.y - line.a.y) * t};
         float inside_best = 0.0F;
-        float outside_best = 0.0F;
+        std::array<float, kDepths> outside_by_depth{};
         for (int depth = 1; depth <= kDepths; ++depth) {
             const float distance = inset_px * static_cast<float>(depth) / static_cast<float>(kDepths);
             inside_best = std::max(inside_best, bilinear(frame, base.x - normal.x * distance,
                                                          base.y - normal.y * distance));
-            outside_best = std::max(outside_best, bilinear(frame, base.x + normal.x * distance,
-                                                           base.y + normal.y * distance));
+            outside_by_depth[static_cast<std::size_t>(depth - 1)] =
+                bilinear(frame, base.x + normal.x * distance, base.y + normal.y * distance);
         }
-        if (inside_best > outside_best + min_edge_contrast) {
+        // Validate the near side of the boundary. A printed rule returns to paper within a few
+        // pixels, so it fails the second outward sample; a real edge can have a bright wall/object
+        // farther behind a dark desk strip, and that unrelated region must not veto the boundary.
+        const bool sustained_near_background =
+            inside_best > outside_by_depth[0] + min_edge_contrast &&
+            inside_best > outside_by_depth[1] + min_edge_contrast;
+        if (sustained_near_background) {
             ++separating_probes;
         }
         ++samples;
