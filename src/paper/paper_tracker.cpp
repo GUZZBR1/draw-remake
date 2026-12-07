@@ -237,11 +237,12 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
     return lines_with_step * 3 >= kLines * 2;
 }
 
+template <typename OriginalGrayProvider>
 bool coincidesWithFrameBorder(const std::vector<cv::Point>& contour,
                               const int width,
                               const int height,
                               const PaperTrackerConfig& config,
-                              const cv::Mat& original,
+                              OriginalGrayProvider&& original_gray_provider,
                               const double foreground_threshold) {
     if (width <= 0 || height <= 0 || contour.size() < 3) {
         return false;
@@ -358,6 +359,7 @@ bool coincidesWithFrameBorder(const std::vector<cv::Point>& contour,
         touches_frame_edge = touches_frame_edge || length > 0;
     }
     if (touches_frame_edge) {
+        const cv::Mat& original = original_gray_provider();
         if (original.empty()) {
             return true;
         }
@@ -479,24 +481,18 @@ Detection detectPaper(const FramePacket& frame,
     cv::Mat gray;
     if (frame.format == PixelFormat::Gray8) {
         gray = view;
-    } else if (frame.format == PixelFormat::Bgr8) {
-        cv::cvtColor(view, gray, cv::COLOR_BGR2GRAY);
-    } else {
-        cv::cvtColor(view, gray, cv::COLOR_RGB2GRAY);
     }
 
     double scale = 1.0;
-    cv::Mat processing = gray;
-    cv::Mat processing_color;
-    if (config.detection_width > 0 && gray.cols > config.detection_width) {
-        scale = static_cast<double>(config.detection_width) / static_cast<double>(gray.cols);
-        const int resized_height = std::max(1, static_cast<int>(std::lround(static_cast<double>(gray.rows) * scale)));
-        cv::resize(gray, processing, cv::Size(config.detection_width, resized_height), 0.0, 0.0, cv::INTER_AREA);
-        if (frame.format != PixelFormat::Gray8) {
-            cv::resize(view, processing_color, processing.size(), 0.0, 0.0, cv::INTER_AREA);
-        }
-    } else if (frame.format != PixelFormat::Gray8) {
-        processing_color = view;
+    cv::Mat processing;
+    if (config.detection_width > 0 && frame.width > config.detection_width) {
+        scale = static_cast<double>(config.detection_width) / static_cast<double>(frame.width);
+        const int resized_height =
+            std::max(1, static_cast<int>(std::lround(static_cast<double>(frame.height) * scale)));
+        cv::resize(frame.format == PixelFormat::Gray8 ? gray : view, processing,
+                   cv::Size(config.detection_width, resized_height), 0.0, 0.0, cv::INTER_AREA);
+    } else {
+        processing = frame.format == PixelFormat::Gray8 ? gray : view;
     }
 
     cv::Mat mask;
@@ -514,7 +510,7 @@ Detection detectPaper(const FramePacket& frame,
             cv::threshold(blurred, mask, 0.0, 255.0, cv::THRESH_BINARY + cv::THRESH_OTSU);
     } else {
         cv::Mat hsv;
-        cv::cvtColor(processing_color, hsv,
+        cv::cvtColor(processing, hsv,
                      frame.format == PixelFormat::Bgr8 ? cv::COLOR_BGR2HSV : cv::COLOR_RGB2HSV);
         cv::inRange(hsv, cv::Scalar(0, 0, kPaperValueMin),
                     cv::Scalar(179, kPaperSaturationMax, 255), mask);
@@ -527,6 +523,18 @@ Detection detectPaper(const FramePacket& frame,
 
     std::vector<std::vector<cv::Point>> contours;
     cv::findContours(mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+
+    // Crop validation samples the ORIGINAL resolution. Color detection itself uses the low-chroma
+    // HSV mask and does not need a full-frame grayscale conversion; pay that cost only in the rare
+    // case where a contour touches the frame border and the margin/crop distinction is required.
+    cv::Mat validation_gray = gray;
+    const auto original_gray = [&]() -> const cv::Mat& {
+        if (validation_gray.empty()) {
+            cv::cvtColor(view, validation_gray,
+                         frame.format == PixelFormat::Bgr8 ? cv::COLOR_BGR2GRAY : cv::COLOR_RGB2GRAY);
+        }
+        return validation_gray;
+    };
 
     const double frame_area = static_cast<double>(processing.cols) * static_cast<double>(processing.rows);
     const double minimum_area = frame_area * static_cast<double>(config.min_area_fraction);
@@ -561,7 +569,7 @@ Detection detectPaper(const FramePacket& frame,
             // Reject contours that trace the frame border: that is a segmentation failure (Otsu
             // on a featureless frame describes the whole image), never a sheet. Deliberately not
             // an area ceiling - a real sheet framed tightly against the edges is large too.
-            if (coincidesWithFrameBorder(contour, processing.cols, processing.rows, config, gray,
+            if (coincidesWithFrameBorder(contour, processing.cols, processing.rows, config, original_gray,
                                      foreground_threshold)) {
                 continue;
             }
@@ -585,8 +593,8 @@ Detection detectPaper(const FramePacket& frame,
                                                fallback_source);
         // Same criterion as the quad path: the frame itself must never become the sheet.
         if (fallback_source != nullptr &&
-            coincidesWithFrameBorder(*fallback_source, processing.cols, processing.rows, config, gray,
-                                     foreground_threshold)) {
+            coincidesWithFrameBorder(*fallback_source, processing.cols, processing.rows, config,
+                                     original_gray, foreground_threshold)) {
             best_corners.clear();
         }
         best_area = fallback_area;
