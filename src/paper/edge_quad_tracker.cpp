@@ -211,25 +211,31 @@ std::optional<Line> fitSide(const FramePacket& frame,
 // hid the real edge, the fit locked onto the print, and once the shadow lifted the real edge was
 // ~40 px outside the close window while the print stayed inside it - so the top stayed 40 px off
 // for every subsequent frame and every stroke was addressed against the wrong rectangle.
-bool separatesSheetFromBackground(const FramePacket& frame,
-                                  const Point2f& a,
-                                  const Point2f& b,
-                                  const Line& line,
-                                  const float inset_px,
-                                  const float min_edge_contrast) {
+struct SheetBackgroundValidation {
+    bool separates = false;
+    bool has_unambiguous_background = false;
+};
+
+SheetBackgroundValidation validateSheetBackground(const FramePacket& frame,
+                                                  const Point2f& a,
+                                                  const Point2f& b,
+                                                  const Line& line,
+                                                  const float inset_px,
+                                                  const float min_edge_contrast) {
     const float length = std::hypot(b.x - a.x, b.y - a.y);
     if (!(length > 16.0F)) {
-        return false;
+        return {};
     }
     const Point2f normal{(b.y - a.y) / length, -(b.x - a.x) / length};  // outward
     const float line_length = std::hypot(line.b.x - line.a.x, line.b.y - line.a.y);
     if (!(line_length > 16.0F)) {
-        return false;
+        return {};
     }
     // Probe a band on each side. A printed stroke is only a few px thick, so a single probe
     // distance can land inside it and make print look like an edge (measured: a 5 px rule gave
     // in=245 / out=5 with a 6 px inset, which is exactly what a real paper/desk step looks like).
     int separating_probes = 0;
+    int unambiguous_probes = 0;
     int samples = 0;
     constexpr int kProbes = 12;
     constexpr int kDepths = 4;
@@ -251,8 +257,17 @@ bool separatesSheetFromBackground(const FramePacket& frame,
         const bool sustained_near_background =
             inside_best > outside_by_depth[0] + min_edge_contrast &&
             inside_best > outside_by_depth[1] + min_edge_contrast;
+        // A thick printed rule also keeps the two near outward samples dark. What gives it away
+        // is the far end of the short band returning to the same paper surface. A separate bright
+        // object beyond a dark desk strip can produce a similar local number, so this is recorded
+        // as ambiguity rather than used as a hard rejection.
+        const float far_best = std::max(outside_by_depth[2], outside_by_depth[3]);
+        const bool returns_to_paper = inside_best < far_best + min_edge_contrast;
         if (sustained_near_background) {
             ++separating_probes;
+            if (!returns_to_paper) {
+                ++unambiguous_probes;
+            }
         }
         ++samples;
     }
@@ -261,7 +276,13 @@ bool separatesSheetFromBackground(const FramePacket& frame,
     // inside-minus-outside test even though its local gradient is strong. Use the configured
     // absolute contrast rather than a brightness ratio: on a light desk paper at 240 over desk at
     // 200 is a real 40-level step above the default floor of 35, but its ratio is only 1.20.
-    return samples > 0 && separating_probes * 2 >= samples;
+    SheetBackgroundValidation validation;
+    validation.separates = samples > 0 && separating_probes * 2 >= samples;
+    // One quarter of the side is enough to establish that a genuinely separate background exists.
+    // Requiring more would reject the bright-surroundings case, where most probes see the object;
+    // requiring none would call a closed printed rule a physical edge.
+    validation.has_unambiguous_background = unambiguous_probes * 4 >= samples;
+    return validation;
 }
 
 // Fit a side and admit only a line that is the physical paper/background transition. Strongest
@@ -279,19 +300,36 @@ std::optional<Line> fitValidatedSide(const FramePacket& frame,
     float strongest_support = 0.0F;
     const auto strongest = fitSide(frame, a, b, config, radius_px, strongest_support,
                                    EdgeCandidatePreference::Strongest);
-    if (strongest.has_value() && strongest_support >= config.min_side_support &&
-        separatesSheetFromBackground(frame, a, b, *strongest, kSheetProbeInset,
-                                     config.min_edge_contrast)) {
-        support = strongest_support;
-        return strongest;
+    SheetBackgroundValidation strongest_validation;
+    const bool strongest_usable = strongest.has_value() && strongest_support >= config.min_side_support;
+    if (strongest_usable) {
+        strongest_validation = validateSheetBackground(frame, a, b, *strongest, kSheetProbeInset,
+                                                       config.min_edge_contrast);
+        if (strongest_validation.separates && strongest_validation.has_unambiguous_background) {
+            support = strongest_support;
+            return strongest;
+        }
     }
 
     float nearest_support = 0.0F;
     const auto nearest = fitSide(frame, a, b, config, radius_px, nearest_support,
                                  EdgeCandidatePreference::ClosestToPrevious);
-    if (nearest.has_value() && nearest_support >= config.min_side_support &&
-        separatesSheetFromBackground(frame, a, b, *nearest, kSheetProbeInset,
-                                     config.min_edge_contrast)) {
+    SheetBackgroundValidation nearest_validation;
+    const bool nearest_usable = nearest.has_value() && nearest_support >= config.min_side_support;
+    if (nearest_usable) {
+        nearest_validation = validateSheetBackground(frame, a, b, *nearest, kSheetProbeInset,
+                                                     config.min_edge_contrast);
+        if (nearest_validation.separates && nearest_validation.has_unambiguous_background) {
+            support = nearest_support;
+            return nearest;
+        }
+    }
+
+    // A distant bright object can make a real edge locally indistinguishable from thick print.
+    // In that ambiguous case trust only the candidate anchored at the prior geometry. Do not fall
+    // back to the strong ambiguous line: when the physical edge is unavailable, freezing the side
+    // is preferable to shrinking the page onto ink.
+    if (nearest_usable && nearest_validation.separates) {
         support = nearest_support;
         return nearest;
     }

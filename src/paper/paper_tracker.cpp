@@ -86,15 +86,21 @@ struct BorderContact {
 // cropped, shading or print inside the sheet can produce the same magnitude of gradient, but it
 // does not prove that the camera can see the physical border.
 bool profileShowsBackgroundToPaperStep(const std::vector<double>& profile,
-                                       const std::vector<std::uint8_t>& paper_profile) {
-    if (profile.size() < 5 || paper_profile.size() != profile.size()) {
+                                       const std::vector<std::uint8_t>& paper_profile,
+                                       const std::vector<std::uint8_t>& saturated_profile,
+                                       bool& saturated_background_only) {
+    saturated_background_only = false;
+    if (profile.size() < 5 || paper_profile.size() != profile.size() ||
+        (!saturated_profile.empty() && saturated_profile.size() != profile.size())) {
         return false;
     }
     const int band = static_cast<int>(profile.size()) - 1;
 
     // Anchor the outside class at the frame edge, not just immediately before whatever gradient
     // was found. Without this, a dark printed rule inside a cropped sheet can impersonate the desk.
-    if (paper_profile[0] != 0 || paper_profile[1] != 0) {
+    // A soft physical margin can make one boundary pixel cross the paper cutoff. Reject only
+    // when both frame-edge samples are already paper; the aggregate vote below decides mixed cases.
+    if (paper_profile[0] != 0 && paper_profile[1] != 0) {
         return false;
     }
 
@@ -139,9 +145,14 @@ bool profileShowsBackgroundToPaperStep(const std::vector<double>& profile,
     double outside_sum = 0.0;
     int outside_count = 0;
     int outside_paper = 0;
+    int outside_saturated_background = 0;
     for (int index = std::max(0, first_rise - 2); index <= first_rise; ++index) {
         outside_sum += profile[static_cast<std::size_t>(index)];
         outside_paper += paper_profile[static_cast<std::size_t>(index)] != 0 ? 1 : 0;
+        if (!saturated_profile.empty() && paper_profile[static_cast<std::size_t>(index)] == 0 &&
+            saturated_profile[static_cast<std::size_t>(index)] != 0) {
+            ++outside_saturated_background;
+        }
         ++outside_count;
     }
     double inside_sum = 0.0;
@@ -171,11 +182,63 @@ bool profileShowsBackgroundToPaperStep(const std::vector<double>& profile,
     // Otsu, so low-exposure and light-desk scenes are evaluated by class membership rather than by
     // absolute brightness or a brightness ratio.
     constexpr double kMinimumCoherentStep = 20.0;
-    const bool outside_is_background = outside_paper * 2 < outside_count;
+    const bool outside_is_background = outside_paper * 2 <= outside_count;
     const bool inside_is_paper = inside_paper * 2 >= inside_count;
+    saturated_background_only = outside_saturated_background * 2 >= outside_count;
     return outside_is_background && inside_is_paper &&
            inside_mean - outside_mean >= kMinimumCoherentStep &&
            biggest_positive_separated >= kMinimumCoherentStep;
+}
+
+int circularHueDistance(const int first, const int second) {
+    const int direct = std::abs(first - second);
+    return std::min(direct, 180 - direct);
+}
+
+bool similarSaturatedSurface(const cv::Vec3b& reference, const cv::Vec3b& pixel) {
+    return reference[1] > kPaperSaturationMax && pixel[1] > kPaperSaturationMax &&
+           circularHueDistance(reference[0], pixel[0]) <= 12 &&
+           std::abs(static_cast<int>(reference[2]) - static_cast<int>(pixel[2])) <= 80;
+}
+
+// A saturated strip at the frame edge is ambiguous: it may be a colored desk, but it may also be
+// colored print carried by a cropped sheet. Corroborate it only when the same colored surface is
+// visible on the frame border beyond the contour contact span. Print is bounded by the sheet;
+// the desk is not.
+bool saturatedSurfaceContinuesBeyondSpan(const cv::Mat& hsv,
+                                         const int edge,
+                                         const int first,
+                                         const int last,
+                                         const cv::Vec3b& reference) {
+    if (hsv.empty()) {
+        return false;
+    }
+    const int width = hsv.cols;
+    const int height = hsv.rows;
+    const int span = (edge == 0 || edge == 2) ? height : width;
+    const std::array<int, 4> tangent_positions{first - 24, first - 12, last + 12, last + 24};
+    int similar = 0;
+    int samples = 0;
+    for (const int tangent : tangent_positions) {
+        if (tangent < 2 || tangent >= span - 2) {
+            continue;
+        }
+        for (int step = 0; step <= 1; ++step) {
+            int x = 0;
+            int y = 0;
+            switch (edge) {
+                case 0: x = step; y = tangent; break;
+                case 1: x = tangent; y = step; break;
+                case 2: x = width - 1 - step; y = tangent; break;
+                default: x = tangent; y = height - 1 - step; break;
+            }
+            ++samples;
+            if (similarSaturatedSurface(reference, hsv.at<cv::Vec3b>(y, x))) {
+                ++similar;
+            }
+        }
+    }
+    return samples > 0 && similar * 2 >= samples;
 }
 
 // Is there a real sheet/background transition in the original image, within `band_px` of `edge`,
@@ -229,6 +292,7 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
         const int offset = first + (last - first) * line / std::max(1, kLines - 1);
         std::vector<double> profile(static_cast<std::size_t>(band) + 1U);
         std::vector<std::uint8_t> paper_profile(static_cast<std::size_t>(band) + 1U);
+        std::vector<std::uint8_t> saturated_profile(static_cast<std::size_t>(band) + 1U);
         for (int step = 0; step <= band; ++step) {
             int x = 0;
             int y = 0;
@@ -243,14 +307,48 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
                 const cv::Vec3b hsv_pixel = hsv->at<cv::Vec3b>(y, x);
                 paper_profile[static_cast<std::size_t>(step)] =
                     hsv_pixel[2] >= kPaperValueMin && hsv_pixel[1] <= kPaperSaturationMax ? 1U : 0U;
+                saturated_profile[static_cast<std::size_t>(step)] =
+                    hsv_pixel[1] > kPaperSaturationMax ? 1U : 0U;
             } else {
                 paper_profile[static_cast<std::size_t>(step)] =
                     gray.at<unsigned char>(y, x) > foreground_threshold ? 1U : 0U;
             }
         }
 
-        if (profileShowsBackgroundToPaperStep(profile, paper_profile)) {
-            ++lines_with_step;
+        bool saturated_background_only = false;
+        if (profileShowsBackgroundToPaperStep(profile, paper_profile, saturated_profile,
+                                              saturated_background_only)) {
+            bool corroborated = !saturated_background_only;
+            if (saturated_background_only && hsv != nullptr) {
+                int edge_x = 0;
+                int edge_y = 0;
+                switch (edge) {
+                    case 0: edge_x = 0; edge_y = offset; break;
+                    case 1: edge_x = offset; edge_y = 0; break;
+                    case 2: edge_x = width - 1; edge_y = offset; break;
+                    default: edge_x = offset; edge_y = height - 1; break;
+                }
+                cv::Vec3b reference = hsv->at<cv::Vec3b>(edge_y, edge_x);
+                for (int step = 1; step <= std::min(2, band) && reference[1] <= kPaperSaturationMax;
+                     ++step) {
+                    int x = edge_x;
+                    int y = edge_y;
+                    switch (edge) {
+                        case 0: x = step; break;
+                        case 1: y = step; break;
+                        case 2: x = width - 1 - step; break;
+                        default: y = height - 1 - step; break;
+                    }
+                    const cv::Vec3b candidate = hsv->at<cv::Vec3b>(y, x);
+                    if (candidate[1] > kPaperSaturationMax) {
+                        reference = candidate;
+                    }
+                }
+                corroborated = saturatedSurfaceContinuesBeyondSpan(*hsv, edge, first, last, reference);
+            }
+            if (corroborated) {
+                ++lines_with_step;
+            }
         }
     }
     // Every sampled line of a real margin crosses the step; requiring most of them tolerates a
