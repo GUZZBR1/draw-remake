@@ -1425,6 +1425,64 @@ TEST(PaperTrackerTest, PrintedFrameOnALightDeskDoesNotCaptureCalibratedEdges) {
     expectCornersNear(state.corners_image, truth, 6.0F);
 }
 
+FramePacket makeSlidingRuleSheet(std::uint64_t sequence, const int top,
+                                 const bool bright_surface_beyond_strip, const bool printed_rule) {
+    constexpr int width = 640;
+    constexpr int height = 480;
+    std::vector<std::byte> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height),
+                                  std::byte{20});
+    if (bright_surface_beyond_strip) {
+        for (int y = 0; y < 90; ++y) {
+            std::fill(pixels.begin() + static_cast<std::ptrdiff_t>(y) * width,
+                      pixels.begin() + static_cast<std::ptrdiff_t>(y + 1) * width, std::byte{230});
+        }
+    }
+    for (int y = top; y < top + 260; ++y) {
+        for (int x = 160; x < 480; ++x) {
+            pixels[static_cast<std::size_t>(y) * width + static_cast<std::size_t>(x)] = std::byte{240};
+        }
+    }
+    if (printed_rule) {
+        for (int y = 115; y <= 125; ++y) {
+            for (int x = 175; x < 465; ++x) {
+                pixels[static_cast<std::size_t>(y) * width + static_cast<std::size_t>(x)] = std::byte{40};
+            }
+        }
+    }
+    return FramePacket::fromVector(sequence, static_cast<drawremake::TimestampNs>(sequence) * 33'333'333,
+                                   width, height, PixelFormat::Gray8, std::move(pixels));
+}
+
+TEST(PaperTrackerTest, ConflictingAmbiguousPhysicalEdgeAndPrintedRuleWithholdTheMap) {
+    // The physical edge at y=100 has a narrow dark strip outside it, followed by a bright object.
+    // The print at y=115..125 is closer to the old y=120 prior. Both boundaries look like a local
+    // paper-to-dark transition, so the nearest ambiguous line must not replace the calibrated edge.
+    PaperTrackerConfig config;
+    config.calibrated_corners_normalized = Quad{{{160.0F / 639.0F, 120.0F / 479.0F},
+                                                {480.0F / 639.0F, 120.0F / 479.0F},
+                                                {480.0F / 639.0F, 380.0F / 479.0F},
+                                                {160.0F / 639.0F, 380.0F / 479.0F}}};
+    PaperTracker tracker(config);
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 4; ++sequence) {
+        state = tracker.update(makeSlidingRuleSheet(sequence, 120, false, false));
+    }
+    ASSERT_EQ(state.status, PaperStatus::Locked);
+
+    state = tracker.update(makeSlidingRuleSheet(4, 100, true, true));
+    EXPECT_EQ(state.status, PaperStatus::Degraded);
+    EXPECT_FALSE(state.image_to_normalized.has_value())
+        << "an unresolved edge conflict must not publish a wrong stroke coordinate map";
+
+    // Once the far bright object is gone, the same physical edge has unambiguous desk evidence.
+    // It should then win even though the print is still closer to the prior.
+    state = tracker.update(makeSlidingRuleSheet(5, 100, false, true));
+    ASSERT_EQ(state.status, PaperStatus::Locked);
+    ASSERT_TRUE(state.image_to_normalized.has_value());
+    EXPECT_NEAR(state.corners_image[0].y, 100.0F, 6.0F);
+    EXPECT_NEAR(state.corners_image[1].y, 100.0F, 6.0F);
+}
+
 TEST(PaperTrackerTest, CroppedColorFrameWithLowChromaShadowIsNotTreatedAsWholeSheet) {
     // HSV value is the brightest channel, not grayscale luma. This shaded strip is foreground in
     // the color mask but dark enough in grayscale to impersonate desk when the validator uses the
@@ -1547,6 +1605,36 @@ TEST(PaperTrackerTest, SoftTwoPixelColorMarginIsStillLocked) {
     EXPECT_EQ(state.status, PaperStatus::Locked);
 }
 
+FramePacket makeCroppedSheetWithPaperDarkPaperEdgeDip(std::uint64_t sequence) {
+    constexpr int width = 640;
+    constexpr int height = 480;
+    constexpr int stride = width * 3;
+    std::vector<std::byte> pixels(static_cast<std::size_t>(stride) * static_cast<std::size_t>(height),
+                                  std::byte{45});
+    for (int y = 80; y < 400; ++y) {
+        for (int x = 0; x < 500; ++x) {
+            const std::uint8_t value = x == 1 ? 100 : 215;
+            std::byte* pixel = pixels.data() + static_cast<std::ptrdiff_t>(y) * stride +
+                               static_cast<std::ptrdiff_t>(x) * 3;
+            pixel[0] = pixel[1] = pixel[2] = std::byte{value};
+        }
+    }
+    return FramePacket::fromVector(sequence, static_cast<drawremake::TimestampNs>(sequence) * 33'333'333,
+                                   width, height, PixelFormat::Bgr8, std::move(pixels), stride);
+}
+
+TEST(PaperTrackerTest, CroppedSheetWithPaperDarkPaperAtTheFrameEdgeIsRejected) {
+    // The frame-edge profile is 215, 100, 215, 215. The gray rule creates a large inward rise, but
+    // the profile first falls from paper into ink, so it cannot prove a desk-to-paper margin.
+    PaperTracker tracker;
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+        state = tracker.update(makeCroppedSheetWithPaperDarkPaperEdgeDip(sequence));
+    }
+    EXPECT_FALSE(state.image_to_normalized.has_value())
+        << "a printed rule at the frame edge must not make a cropped sheet appear whole";
+}
+
 FramePacket makeCroppedColorSheetWithSaturatedPrint(std::uint64_t sequence) {
     constexpr int width = 640;
     constexpr int height = 480;
@@ -1620,6 +1708,46 @@ TEST(PaperTrackerTest, ColorSheetOnSaturatedDeskWithTwoPixelMarginIsStillLocked)
         state = tracker.update(makeColorSheetOnSaturatedDeskWithTwoPixelMargin(sequence));
     }
     ASSERT_TRUE(state.image_to_normalized.has_value());
+    EXPECT_EQ(state.status, PaperStatus::Locked);
+}
+
+FramePacket makeSheetWithBoundedSaturatedMat(std::uint64_t sequence) {
+    constexpr int width = 640;
+    constexpr int height = 480;
+    constexpr int stride = width * 3;
+    std::vector<std::byte> pixels(static_cast<std::size_t>(stride) * static_cast<std::size_t>(height),
+                                  std::byte{45});
+    const auto put = [&](const int x, const int y, const std::uint8_t b, const std::uint8_t g,
+                         const std::uint8_t r) {
+        std::byte* pixel = pixels.data() + static_cast<std::ptrdiff_t>(y) * stride +
+                           static_cast<std::ptrdiff_t>(x) * 3;
+        pixel[0] = std::byte{b};
+        pixel[1] = std::byte{g};
+        pixel[2] = std::byte{r};
+    };
+    // The mat is visible only as a two-pixel band at the frame edge and ends five pixels beyond
+    // each end of the sheet's contact span. Neutral table is beyond those five-pixel color runs.
+    for (int y = 75; y < 405; ++y) {
+        put(0, y, 50, 175, 175);
+        put(1, y, 50, 175, 175);
+    }
+    for (int y = 80; y < 400; ++y) {
+        for (int x = 2; x < 500; ++x) {
+            put(x, y, 215, 215, 215);
+        }
+    }
+    return FramePacket::fromVector(sequence, static_cast<drawremake::TimestampNs>(sequence) * 33'333'333,
+                                   width, height, PixelFormat::Bgr8, std::move(pixels), stride);
+}
+
+TEST(PaperTrackerTest, BoundedSaturatedBackingMatJustBeyondContactSpanCorroboratesMargin) {
+    PaperTracker tracker;
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+        state = tracker.update(makeSheetWithBoundedSaturatedMat(sequence));
+    }
+    ASSERT_TRUE(state.image_to_normalized.has_value())
+        << "the five-pixel backing-mat runs next to the contour span are visible border evidence";
     EXPECT_EQ(state.status, PaperStatus::Locked);
 }
 

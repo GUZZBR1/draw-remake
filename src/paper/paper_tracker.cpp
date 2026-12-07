@@ -103,6 +103,13 @@ bool profileShowsBackgroundToPaperStep(const std::vector<double>& profile,
     if (paper_profile[0] != 0 && paper_profile[1] != 0) {
         return false;
     }
+    // A mixed class at the frame edge is acceptable only when brightness continues inward. A
+    // paper-to-dark-to-paper dip is the signature of a printed rule on an already cropped sheet;
+    // counting its first paper pixel in a tied outside vote would invent a visible margin.
+    if (paper_profile[0] != 0 && paper_profile[1] == 0 &&
+        profile[1] + 3.0 < profile[0]) {
+        return false;
+    }
 
     // Locate the positive (background -> paper) rise before choosing endpoint samples. Fixed
     // endpoint averages straddle very narrow margins: at a two-pixel margin the third "outside"
@@ -216,29 +223,43 @@ bool saturatedSurfaceContinuesBeyondSpan(const cv::Mat& hsv,
     const int width = hsv.cols;
     const int height = hsv.rows;
     const int span = (edge == 0 || edge == 2) ? height : width;
-    const std::array<int, 4> tangent_positions{first - 24, first - 12, last + 12, last + 24};
-    int similar = 0;
-    int samples = 0;
-    for (const int tangent : tangent_positions) {
-        if (tangent < 2 || tangent >= span - 2) {
-            continue;
-        }
-        for (int step = 0; step <= 1; ++step) {
-            int x = 0;
-            int y = 0;
-            switch (edge) {
-                case 0: x = step; y = tangent; break;
-                case 1: x = tangent; y = step; break;
-                case 2: x = width - 1 - step; y = tangent; break;
-                default: x = tangent; y = height - 1 - step; break;
+    // Closing can erase a narrow mat margin. Look immediately beyond each end of the contour's
+    // contact span so a short but continuous backing run remains independent evidence. A saturated
+    // printed strip is bounded by the sheet and therefore has no matching run outside that span.
+    constexpr int kMaximumExtension = 24;
+    constexpr int kRequiredRun = 2;
+    for (const int direction : {-1, 1}) {
+        int matching_run = 0;
+        for (int distance = 1; distance <= kMaximumExtension; ++distance) {
+            const int tangent = direction < 0 ? first - distance : last + distance;
+            if (tangent < 2 || tangent >= span - 2) {
+                break;
             }
-            ++samples;
-            if (similarSaturatedSurface(reference, hsv.at<cv::Vec3b>(y, x))) {
-                ++similar;
+            bool matches = false;
+            for (int step = 0; step <= 1; ++step) {
+                int x = 0;
+                int y = 0;
+                switch (edge) {
+                    case 0: x = step; y = tangent; break;
+                    case 1: x = tangent; y = step; break;
+                    case 2: x = width - 1 - step; y = tangent; break;
+                    default: x = tangent; y = height - 1 - step; break;
+                }
+                if (similarSaturatedSurface(reference, hsv.at<cv::Vec3b>(y, x))) {
+                    matches = true;
+                    break;
+                }
+            }
+            if (!matches) {
+                break;
+            }
+            ++matching_run;
+            if (matching_run >= kRequiredRun) {
+                return true;
             }
         }
     }
-    return samples > 0 && similar * 2 >= samples;
+    return false;
 }
 
 // Is there a real sheet/background transition in the original image, within `band_px` of `edge`,

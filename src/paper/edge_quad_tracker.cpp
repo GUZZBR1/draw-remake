@@ -20,6 +20,16 @@ struct Line {
     Point2f b{};
 };
 
+float lineSeparation(const Line& first, const Line& second) {
+    return std::max(std::hypot(first.a.x - second.a.x, first.a.y - second.a.y),
+                    std::hypot(first.b.x - second.b.x, first.b.y - second.b.y));
+}
+
+float lineDisplacement(const Point2f& a, const Point2f& b, const Line& candidate) {
+    return std::max(std::hypot(candidate.a.x - a.x, candidate.a.y - a.y),
+                    std::hypot(candidate.b.x - b.x, candidate.b.y - b.y));
+}
+
 float luma(const FramePacket& frame, const int x, const int y) {
     const auto* pixel = frame.data() + static_cast<std::ptrdiff_t>(y) * frame.stride_bytes +
                         static_cast<std::ptrdiff_t>(x) * bytesPerPixel(frame.format);
@@ -295,8 +305,10 @@ std::optional<Line> fitValidatedSide(const FramePacket& frame,
                                      const Point2f& b,
                                      const EdgeQuadTrackerConfig& config,
                                      const int radius_px,
-                                     float& support) {
+                                     float& support,
+                                     bool& unresolved_ambiguity) {
     support = 0.0F;
+    unresolved_ambiguity = false;
     float strongest_support = 0.0F;
     const auto strongest = fitSide(frame, a, b, config, radius_px, strongest_support,
                                    EdgeCandidatePreference::Strongest);
@@ -325,13 +337,27 @@ std::optional<Line> fitValidatedSide(const FramePacket& frame,
         }
     }
 
-    // A distant bright object can make a real edge locally indistinguishable from thick print.
-    // In that ambiguous case trust only the candidate anchored at the prior geometry. Do not fall
-    // back to the strong ambiguous line: when the physical edge is unavailable, freezing the side
-    // is preferable to shrinking the page onto ink.
+    // Both lines can have paper on one side and dark pixels on the other: the physical edge may
+    // have a dark desk strip with a bright object beyond it, while a printed rule has paper beyond
+    // the ink. When those ambiguous fits are distinct, choosing the nearer one moves the calibrated
+    // prior onto print. Withhold the whole quad until one candidate has unambiguous background, or
+    // an ambiguous nearest fit remains within the prior's inlier tolerance without a distinct
+    // strong candidate disagreeing with it.
     if (nearest_usable && nearest_validation.separates) {
-        support = nearest_support;
-        return nearest;
+        const float distinct_line_px = std::max(1.0F, config.inlier_distance_px);
+        const bool nearest_is_distinct_from_prior =
+            lineDisplacement(a, b, *nearest) > distinct_line_px;
+        const bool fits_disagree = strongest_usable && strongest_validation.separates &&
+                                   lineSeparation(*strongest, *nearest) > distinct_line_px;
+        if (fits_disagree ||
+            (!nearest_validation.has_unambiguous_background && nearest_is_distinct_from_prior)) {
+            unresolved_ambiguity = true;
+            return std::nullopt;
+        }
+        if (!nearest_is_distinct_from_prior) {
+            support = nearest_support;
+            return nearest;
+        }
     }
     return std::nullopt;
 }
@@ -374,11 +400,14 @@ std::optional<EdgeQuadFit> trackQuadEdges(const FramePacket& frame,
             std::array<Line, 4> lines{};
             int supported = 0;
             float total_support = 0.0F;
+            bool unresolved_ambiguity = false;
             for (std::size_t side = 0; side < 4; ++side) {
                 const Point2f& a = fit.corners[side];
                 const Point2f& b = fit.corners[(side + 1) % 4];
                 float support = 0.0F;
-                auto line = fitValidatedSide(frame, a, b, config, radius_px, support);
+                bool side_unresolved_ambiguity = false;
+                auto line = fitValidatedSide(frame, a, b, config, radius_px, support,
+                                             side_unresolved_ambiguity);
                 // A side this window cannot corroborate still gets the wide window before its old
                 // line is kept: rotation moves ONE side out of the close window at a time, and
                 // keeping that line left the tracked quad frozen on the stale edge for as long as
@@ -387,14 +416,21 @@ std::optional<EdgeQuadFit> trackQuadEdges(const FramePacket& frame,
                 if (widen_missing && (!line.has_value() || support < config.min_side_support) &&
                     radius_px < kMaxRadius) {
                     float wide_support = 0.0F;
-                    const auto wide = fitValidatedSide(frame, a, b, config, kMaxRadius, wide_support);
+                    bool wide_unresolved_ambiguity = false;
+                    const auto wide = fitValidatedSide(frame, a, b, config, kMaxRadius, wide_support,
+                                                       wide_unresolved_ambiguity);
                     // Only accept it if it is the sheet/desk transition and not printed content
                     // inside the sheet; otherwise keep the calibrated line and stay degraded.
                     if (wide.has_value() && wide_support >= config.min_side_support) {
                         line = wide;
                         support = wide_support;
+                        side_unresolved_ambiguity = false;
+                    } else {
+                        side_unresolved_ambiguity =
+                            side_unresolved_ambiguity || wide_unresolved_ambiguity;
                     }
                 }
+                unresolved_ambiguity = unresolved_ambiguity || side_unresolved_ambiguity;
                 if (line.has_value() && support >= config.min_side_support) {
                     lines[side] = *line;
                     ++supported;
@@ -402,6 +438,9 @@ std::optional<EdgeQuadFit> trackQuadEdges(const FramePacket& frame,
                 } else {
                     lines[side] = {a, b};
                 }
+            }
+            if (unresolved_ambiguity) {
+                return std::nullopt;
             }
             if (supported < 3) {
                 return std::nullopt;
