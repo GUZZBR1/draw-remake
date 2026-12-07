@@ -71,6 +71,98 @@ struct BorderContact {
     int to_px = 0;
 };
 
+// Does one inward-looking intensity profile cross from the background side of the segmentation
+// threshold to the paper side? The frame edge itself must start as background: once the sheet is
+// cropped, shading or print inside the sheet can produce the same magnitude of gradient, but it
+// does not prove that the camera can see the physical border.
+bool profileShowsBackgroundToPaperStep(const std::vector<double>& profile,
+                                       const double foreground_threshold) {
+    if (profile.size() < 5) {
+        return false;
+    }
+    const int band = static_cast<int>(profile.size()) - 1;
+
+    // Anchor the outside class at the frame edge, not just immediately before whatever gradient
+    // was found. Without this, a dark printed rule inside a cropped sheet can impersonate the desk.
+    const double frame_edge_mean = (profile[0] + profile[1]) * 0.5;
+    if (frame_edge_mean >= foreground_threshold) {
+        return false;
+    }
+
+    // Locate the positive (background -> paper) rise before choosing endpoint samples. Fixed
+    // endpoint averages straddle very narrow margins: at a two-pixel margin the third "outside"
+    // pixel is already paper and dilutes the background estimate.
+    double largest_rise = 0.0;
+    int peak = -1;
+    for (int index = 0; index < band; ++index) {
+        const double rise = profile[static_cast<std::size_t>(index + 1)] -
+                            profile[static_cast<std::size_t>(index)];
+        if (rise > largest_rise) {
+            largest_rise = rise;
+            peak = index;
+        }
+    }
+    if (peak < 0 || largest_rise < 3.0) {
+        return false;
+    }
+    const double rise_floor = std::max(1.5, largest_rise * 0.25);
+    int first_rise = peak;
+    while (first_rise > 0 &&
+           profile[static_cast<std::size_t>(first_rise)] -
+                   profile[static_cast<std::size_t>(first_rise - 1)] >=
+               rise_floor) {
+        --first_rise;
+    }
+    int last_rise = peak;
+    while (last_rise + 1 < band &&
+           profile[static_cast<std::size_t>(last_rise + 2)] -
+                   profile[static_cast<std::size_t>(last_rise + 1)] >=
+               rise_floor) {
+        ++last_rise;
+    }
+
+    // The first positive difference starts after first_rise, so samples through first_rise are on
+    // the outer side. Samples from last_rise+1 onward are on the inner side. Require the two outer
+    // pixels a real two-pixel margin provides, plus a small inner plateau.
+    if (first_rise < 1 || last_rise + 3 > band) {
+        return false;
+    }
+    double outside_sum = 0.0;
+    int outside_count = 0;
+    for (int index = std::max(0, first_rise - 2); index <= first_rise; ++index) {
+        outside_sum += profile[static_cast<std::size_t>(index)];
+        ++outside_count;
+    }
+    double inside_sum = 0.0;
+    int inside_count = 0;
+    for (int index = last_rise + 1; index <= std::min(band, last_rise + 3); ++index) {
+        inside_sum += profile[static_cast<std::size_t>(index)];
+        ++inside_count;
+    }
+    const double outside_mean = outside_sum / static_cast<double>(outside_count);
+    const double inside_mean = inside_sum / static_cast<double>(inside_count);
+
+    // Blur distributes the physical step over several pixels, so adjacent-pixel slope alone is the
+    // wrong measurement. A separated positive difference captures the same coherent step without
+    // accepting the opposite sign of illumination inside a cropped sheet.
+    const int separation = std::clamp((band + 3) / 4, 1, 6);
+    double biggest_positive_separated = 0.0;
+    for (int start = 0; start + separation <= band; ++start) {
+        biggest_positive_separated =
+            std::max(biggest_positive_separated,
+                     profile[static_cast<std::size_t>(start + separation)] -
+                         profile[static_cast<std::size_t>(start)]);
+    }
+    // Twenty levels is the same minimum dynamic range below which detection refuses the frame at
+    // all. It is a coherence floor, not an exposure assumption: the threshold itself adapts with
+    // Otsu, so low-exposure and light-desk scenes are evaluated by class membership rather than by
+    // absolute brightness or a brightness ratio.
+    constexpr double kMinimumCoherentStep = 20.0;
+    return outside_mean < foreground_threshold && inside_mean > foreground_threshold &&
+           inside_mean - outside_mean >= kMinimumCoherentStep &&
+           biggest_positive_separated >= kMinimumCoherentStep;
+}
+
 // Is there a real sheet/background transition in the original image, within `band_px` of `edge`,
 // over the tangent range [from_px, to_px]?
 //
@@ -84,7 +176,8 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
                                   const int to_px,
                                   const int band_px,
                                   const int processed_width,
-                                  const int processed_height) {
+                                  const int processed_height,
+                                  const double foreground_threshold) {
     if (gray.empty() || processed_width <= 0 || processed_height <= 0) {
         return false;
     }
@@ -131,30 +224,7 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
             profile[static_cast<std::size_t>(step)] = static_cast<double>(gray.at<unsigned char>(y, x));
         }
 
-        // Blur distributes the same physical step over several pixels, so a largest adjacent-pixel
-        // jump is the wrong measurement. Compare samples a few pixels apart for local coherence,
-        // and also compare the outer and inner ends of the strip: a real margin has background on
-        // one side and paper on the other, while a cut sheet reads as paper throughout the band.
-        // The separated-difference floor keeps a slow illumination gradient across a cut sheet
-        // from masquerading as an edge.
-        const int separation = std::clamp((band + 3) / 4, 1, 6);
-        double biggest_separated = 0.0;
-        for (int start = 0; start + separation <= band; ++start) {
-            biggest_separated =
-                std::max(biggest_separated,
-                         std::abs(profile[static_cast<std::size_t>(start + separation)] -
-                                  profile[static_cast<std::size_t>(start)]));
-        }
-        const int end_samples = band >= 5 ? 3 : 1;
-        double outside_sum = 0.0;
-        double inside_sum = 0.0;
-        for (int index = 0; index < end_samples; ++index) {
-            outside_sum += profile[static_cast<std::size_t>(index)];
-            inside_sum += profile[static_cast<std::size_t>(band - index)];
-        }
-        const double endpoint_contrast =
-            std::abs(inside_sum - outside_sum) / static_cast<double>(end_samples);
-        if (endpoint_contrast >= 40.0 && biggest_separated >= 20.0) {
+        if (profileShowsBackgroundToPaperStep(profile, foreground_threshold)) {
             ++lines_with_step;
         }
     }
@@ -167,7 +237,8 @@ bool coincidesWithFrameBorder(const std::vector<cv::Point>& contour,
                               const int width,
                               const int height,
                               const PaperTrackerConfig& config,
-                              const cv::Mat& original = cv::Mat()) {
+                              const cv::Mat& original,
+                              const double foreground_threshold) {
     if (width <= 0 || height <= 0 || contour.size() < 3) {
         return false;
     }
@@ -311,11 +382,13 @@ bool coincidesWithFrameBorder(const std::vector<cv::Point>& contour,
                 // Degenerate: length recorded but no usable span. Fall back to the whole border.
                 explained = originalShowsSheetEdgeInSpan(
                     original, edge, 0,
-                    (edge == 0 || edge == 2) ? height - 1 : width - 1, contour_band, width, height);
+                    (edge == 0 || edge == 2) ? height - 1 : width - 1, contour_band, width, height,
+                    foreground_threshold);
             } else {
                 for (const BorderContact& contact : list) {
                     if (originalShowsSheetEdgeInSpan(original, edge, contact.from_px,
-                                                     contact.to_px, contour_band, width, height)) {
+                                                     contact.to_px, contour_band, width, height,
+                                                     foreground_threshold)) {
                         explained = true;
                         break;
                     }
@@ -426,7 +499,8 @@ Detection detectPaper(const FramePacket& frame,
     cv::Mat blurred;
     cv::GaussianBlur(processing, blurred, cv::Size(5, 5), 0.0);
     cv::Mat mask;
-    cv::threshold(blurred, mask, 0.0, 255.0, cv::THRESH_BINARY + cv::THRESH_OTSU);
+    const double foreground_threshold =
+        cv::threshold(blurred, mask, 0.0, 255.0, cv::THRESH_BINARY + cv::THRESH_OTSU);
 
     const cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 3));
     cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, kernel);
@@ -468,7 +542,8 @@ Detection detectPaper(const FramePacket& frame,
             // Reject contours that trace the frame border: that is a segmentation failure (Otsu
             // on a featureless frame describes the whole image), never a sheet. Deliberately not
             // an area ceiling - a real sheet framed tightly against the edges is large too.
-            if (coincidesWithFrameBorder(contour, processing.cols, processing.rows, config, gray)) {
+            if (coincidesWithFrameBorder(contour, processing.cols, processing.rows, config, gray,
+                                     foreground_threshold)) {
                 continue;
             }
 
@@ -490,7 +565,8 @@ Detection detectPaper(const FramePacket& frame,
         best_corners = largestContourRectangle(contours, minimum_area, fallback_area, fallback_solidity, fallback_source);
         // Same criterion as the quad path: the frame itself must never become the sheet.
         if (fallback_source != nullptr &&
-            coincidesWithFrameBorder(*fallback_source, processing.cols, processing.rows, config, gray)) {
+            coincidesWithFrameBorder(*fallback_source, processing.cols, processing.rows, config, gray,
+                                 foreground_threshold)) {
             best_corners.clear();
         }
         best_area = fallback_area;

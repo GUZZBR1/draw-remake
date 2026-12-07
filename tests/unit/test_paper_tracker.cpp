@@ -342,7 +342,7 @@ FramePacket makeSyntheticSheetAtLevel(std::uint64_t sequence, const Quad& corner
     constexpr int width = 640;
     constexpr int height = 480;
     std::vector<std::byte> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height),
-                                  std::byte{desk});
+                                  std::byte{120});
     const auto inside = [&corners_px](float x, float y) {
         int positive = 0;
         int negative = 0;
@@ -998,13 +998,34 @@ TEST(PaperTrackerTest, CalibratedModeRefindsASideBeyondTheCloseWindow) {
 namespace {
 
 FramePacket makeDeskWithSheet(std::uint64_t sequence, int left, int top, int right, int bottom, int width,
-                              int height) {
+                              int height, std::uint8_t desk = 70, std::uint8_t paper = 240) {
     std::vector<std::byte> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height),
-                                  std::byte{70});
+                                  std::byte{desk});
     for (int y = std::max(0, top); y < std::min(height, bottom); ++y) {
         for (int x = std::max(0, left); x < std::min(width, right); ++x) {
             pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
-                   static_cast<std::size_t>(x)] = std::byte{240};
+                   static_cast<std::size_t>(x)] = std::byte{paper};
+        }
+    }
+    return FramePacket::fromVector(sequence, static_cast<std::int64_t>(sequence) * 1'000'000, width, height,
+                                   PixelFormat::Gray8, std::move(pixels));
+}
+
+// A sheet extending beyond the left frame border, with smooth illumination shading inside the
+// visible fragment. There is no desk at the left frame edge in either direction of the ramp:
+// this is a crop control, not a narrow visible margin.
+FramePacket makeCroppedSheetWithInwardShading(std::uint64_t sequence, bool brightening) {
+    constexpr int width = 1920;
+    constexpr int height = 1080;
+    std::vector<std::byte> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height),
+                                  std::byte{50});
+    for (int y = 120; y < 960; ++y) {
+        for (int x = 0; x < 1560; ++x) {
+            const int value = x < 12
+                                  ? (brightening ? 180 + 5 * x : 240 - 5 * x)
+                                  : (brightening ? 240 : 180);
+            pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
+                   static_cast<std::size_t>(x)] = static_cast<std::byte>(value);
         }
     }
     return FramePacket::fromVector(sequence, static_cast<std::int64_t>(sequence) * 1'000'000, width, height,
@@ -1126,6 +1147,55 @@ TEST(PaperTrackerTest, SheetWhollyInsideWithABlurredNarrowMarginIsStillLocked) {
     EXPECT_TRUE(state.image_to_normalized.has_value())
         << "a blurred but visible 6 px margin must not be treated as a cut";
     EXPECT_EQ(state.status, PaperStatus::Locked);
+}
+
+TEST(PaperTrackerTest, CroppedSheetWithSmoothInwardShadingIsNotTreatedAsWholeSheet) {
+    // A cropped sheet can still have a strong photometric gradient near the frame border. The
+    // direction of that gradient is not enough evidence either way: both darkening and brightening
+    // inward are illumination inside the visible fragment, while the frame edge never shows desk.
+    // Publishing the crop as the physical edge would assign whole-sheet coordinates to a fragment.
+    for (const bool brightening : {false, true}) {
+        PaperTracker tracker;
+        PaperState state;
+        for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+            state = tracker.update(makeCroppedSheetWithInwardShading(sequence, brightening));
+        }
+        EXPECT_FALSE(state.image_to_normalized.has_value())
+            << (brightening ? "inward brightening" : "inward darkening")
+            << ": a cropped sheet must not produce an address";
+    }
+}
+
+TEST(PaperTrackerTest, SheetWhollyInsideWithASharpTwoPixelLightMarginIsStillLocked) {
+    // With a light desk the contrast is still clear (185 -> 240), but a fixed three-pixel endpoint
+    // average straddles a two-pixel margin and dilutes the background with paper. The margin is
+    // physically visible on every side and must not be confused with a crop.
+    constexpr int width = 1920;
+    constexpr int height = 1080;
+    struct Case {
+        const char* name;
+        int left;
+        int top;
+        int right;
+        int bottom;
+    };
+    const Case cases[] = {
+        {"left", 2, 120, 1560, 960},
+        {"right", 120, 120, width - 2, 960},
+        {"top", 120, 2, 1560, 960},
+        {"bottom", 120, 120, 1560, height - 2},
+    };
+    for (const auto& test : cases) {
+        PaperTracker tracker;
+        PaperState state;
+        for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+            state = tracker.update(makeDeskWithSheet(sequence, test.left, test.top, test.right,
+                                                     test.bottom, width, height, 185, 240));
+        }
+        EXPECT_TRUE(state.image_to_normalized.has_value())
+            << test.name << ": a visible two-pixel margin must not be treated as a cut";
+        EXPECT_EQ(state.status, PaperStatus::Locked) << test.name;
+    }
 }
 
 TEST(PaperTrackerTest, SheetTouchingThreeBordersIsStillRejectedAsCropped) {
