@@ -16,7 +16,7 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dataset as data  # noqa: E402
-from model import TipNet  # noqa: E402
+from model import RoiTipNet, TipNet  # noqa: E402
 
 DETECTION_SCORE = 0.50  # aligned with ModelPenTrackerConfig::min_score in C++ runtime
 
@@ -31,6 +31,83 @@ class Stream(torch.utils.data.IterableDataset):
         while True:
             image, tip, contact = self.sampler.sample(rng)
             yield (torch.from_numpy(image.transpose(2, 0, 1).copy()), *map(torch.from_numpy, data.encode(tip, contact)))
+
+
+class RoiStream(torch.utils.data.IterableDataset):
+    def __init__(self, sampler, seed):
+        self.sampler, self.seed = sampler, seed
+
+    def __iter__(self):
+        info = torch.utils.data.get_worker_info()
+        rng = np.random.default_rng((self.seed, info.id if info else 0))
+        while True:
+            image, tip, contact = self.sampler.sample(rng)
+            present = 1.0 if tip is not None else 0.0
+            tx = float(tip[0]) / data.CROP if tip is not None else 0.5
+            ty = float(tip[1]) / data.CROP if tip is not None else 0.5
+            c_val = float(contact) if contact is not None else 0.0
+            c_mask = 1.0 if contact is not None else 0.0
+            yield (torch.from_numpy(image.transpose(2, 0, 1).copy()),
+                   torch.tensor(tx, dtype=torch.float32),
+                   torch.tensor(ty, dtype=torch.float32),
+                   torch.tensor(present, dtype=torch.float32),
+                   torch.tensor(c_val, dtype=torch.float32),
+                   torch.tensor(c_mask, dtype=torch.float32))
+
+
+def roi_loss_function(xy, pres, cont, tx, ty, present, c_val, c_mask):
+    pos_cnt = present.sum().clamp(min=1.0)
+    loc = (present * ((xy[:, 0] - tx).abs() + (xy[:, 1] - ty).abs())).sum() / pos_cnt * 10.0
+    p = pres.squeeze(1).clamp(1e-5, 1 - 1e-5)
+    pres_loss = -(present * p.log() + (1 - present) * (1 - p).log()).mean()
+    c_cnt = c_mask.sum()
+    if c_cnt > 0:
+        c = cont.squeeze(1).clamp(1e-5, 1 - 1e-5)
+        cont_loss = -(c_mask * (c_val * c.log() + (1 - c_val) * (1 - c).log())).sum() / c_cnt
+    else:
+        cont_loss = 0.0
+    return loc + pres_loss + cont_loss
+
+
+@torch.no_grad()
+def detect_roi(model, roi):
+    device = next(model.parameters()).device
+    tensor = torch.from_numpy(roi.transpose(2, 0, 1).copy()).float().to(device)[None] / 255
+    xy, pres, cont = model(tensor)
+    return float(pres[0, 0]), float(xy[0, 0]) * roi.shape[1], float(xy[0, 1]) * roi.shape[0], float(cont[0, 0])
+
+
+def score_roi(model, clip, split, seed=42):
+    rng = np.random.default_rng(seed)
+    errors, scores, hidden, frames = [], [], [], []
+    for record in clip.block(split):
+        visibility = record.get('visibility')
+        if visibility is None:
+            continue
+        img = clip.frames[record['sequence']]
+        if visibility == 'visible':
+            tx, ty = record['tip_image']
+            jx, jy = rng.uniform(-24, 24, 2)
+            x0 = max(0, min(img.shape[1] - data.CROP, int(round(tx + jx)) - data.CROP // 2))
+            y0 = max(0, min(img.shape[0] - data.CROP, int(round(ty + jy)) - data.CROP // 2))
+            value, px, py, cp = detect_roi(model, img[y0:y0 + data.CROP, x0:x0 + data.CROP])
+            err = math.dist((x0 + px, y0 + py), (tx, ty))
+            errors.append(err)
+            scores.append(value)
+            frame = {'sequence': record['sequence'], 'visibility': visibility, 'score': round(value, 4),
+                     'contact_probability': round(cp, 4), 'error_px': round(err, 3),
+                     'x': round(x0 + px, 2), 'y': round(y0 + py, 2)}
+        else:
+            x0 = max(0, img.shape[1] // 2 - data.CROP // 2)
+            y0 = max(0, img.shape[0] // 2 - data.CROP // 2)
+            value, _, _, cp = detect_roi(model, img[y0:y0 + data.CROP, x0:x0 + data.CROP])
+            hidden.append(value)
+            frame = {'sequence': record['sequence'], 'visibility': visibility, 'score': round(value, 4),
+                     'contact_probability': round(cp, 4)}
+        if record.get('contact') in ('touch', 'hover'):
+            frame['contact'] = record['contact']
+        frames.append(frame)
+    return np.array(errors), np.array(scores), np.array(hidden), frames
 
 
 def loss_function(heat, offset, contact, truth, truth_offset, mask, truth_contact, contact_mask):
@@ -283,9 +360,14 @@ def main():
                         help='explicitly allow loading a legacy checkpoint without provenance metadata')
     parser.add_argument('--min-score', type=float, default=DETECTION_SCORE,
                         help='runtime detection score threshold used for selection and reporting')
+    parser.add_argument('--arch', choices=('heatmap', 'roi'), default='heatmap',
+                        help='heatmap (full-frame 1/2-res TipNet) or roi (native 1:1 128x128 RoiTipNet)')
     parser.add_argument('--learning-rate', type=float, default=3e-3)
     args = parser.parse_args()
     validate_min_score(args.min_score)
+    if args.arch == 'roi':
+        data.SCALE = 1.0
+        data.CROP = 128
 
     basenames = [os.path.basename(video) for video, _ in args.clip]
     duplicated = sorted({name for name in basenames if basenames.count(name) > 1})
@@ -305,9 +387,10 @@ def main():
     if device.type == 'cuda':
         torch.backends.cudnn.benchmark = True
     num_workers = min(4, os.cpu_count() or 2)
-    loader = torch.utils.data.DataLoader(Stream(sampler, args.seed), batch_size=48, num_workers=num_workers,
+    stream_cls = RoiStream if args.arch == 'roi' else Stream
+    loader = torch.utils.data.DataLoader(stream_cls(sampler, args.seed), batch_size=48, num_workers=num_workers,
                                          pin_memory=(device.type == 'cuda'), persistent_workers=(num_workers > 0))
-    model = TipNet()
+    model = RoiTipNet() if args.arch == 'roi' else TipNet()
     initial_checkpoint_sha256 = None
     initial_provenance_status = 'none'
     parent_provenance = None
@@ -328,7 +411,7 @@ def main():
     schedule = torch.optim.lr_scheduler.OneCycleLR(optimizer, args.learning_rate, total_steps=args.iterations)
     best, best_state, step, iterator = None, None, 0, iter(loader)
     while step < args.iterations:
-        if step == args.iterations // 2:  # second half: also train on the model's own false peaks
+        if args.arch == 'heatmap' and step == args.iterations // 2:  # second half: also train on the model's own false peaks
             model.eval()
             sampler.hard = mine(model, sampler)
             print(f'mined {len(sampler.hard)} hard negatives', flush=True)
@@ -338,19 +421,30 @@ def main():
                                                  persistent_workers=(num_workers > 0))
             iterator = iter(loader)
         step += 1
-        images, heat, offset, mask, truth_contact, contact_mask = next(iterator)
         model.train()
-        images = images.to(device).float() / 255
-        heat, offset, mask = heat.to(device), offset.to(device), mask.to(device)
-        truth_contact, contact_mask = truth_contact.to(device), contact_mask.to(device)
-        loss = loss_function(*model(images), heat, offset, mask, truth_contact, contact_mask)
+        if args.arch == 'roi':
+            images, tx, ty, present, c_val, c_mask = next(iterator)
+            images = images.to(device).float() / 255
+            loss = roi_loss_function(*model(images), tx.to(device), ty.to(device),
+                                     present.to(device), c_val.to(device), c_mask.to(device))
+        else:
+            images, heat, offset, mask, truth_contact, contact_mask = next(iterator)
+            images = images.to(device).float() / 255
+            heat, offset, mask = heat.to(device), offset.to(device), mask.to(device)
+            truth_contact, contact_mask = truth_contact.to(device), contact_mask.to(device)
+            loss = loss_function(*model(images), heat, offset, mask, truth_contact, contact_mask)
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
         schedule.step()
         if step % 500 == 0 or step == args.iterations:
             model.eval()
-            errors, val_scores = pooled_validation(model, clips)
+            if args.arch == 'roi':
+                pieces = [score_roi(model, clip, 'val') for clip in clips if not clip.holdout]
+                errors = np.concatenate([p[0] for p in pieces]) if pieces else np.array([])
+                val_scores = np.concatenate([p[1] for p in pieces]) if pieces else np.array([])
+            else:
+                errors, val_scores = pooled_validation(model, clips)
             key = selection_key(errors, val_scores, step, min_score=args.min_score)
             print(f'step {step} loss {loss.item():.3f} val usable15={key[0]}/{len(errors)} '
                   f'found={key[1]}/{len(errors)} median={np.median(errors) if len(errors) else float("nan"):.1f}px',
@@ -365,13 +459,27 @@ def main():
     for clip in clips:
         entry = {}
         for split in ('train', 'val', 'test'):
-            errors, scores, hidden, frames = score(model, clip, split)
+            errors, scores, hidden, frames = score_roi(model, clip, split) if args.arch == 'roi' else score(model, clip, split)
             if len(errors) or len(hidden):
                 entry[split] = summarize(errors, scores, hidden, frames, min_score=args.min_score)
                 metrics[f'{clip.name}:{split}'] = {k: v for k, v in entry[split].items() if k != 'frames'}
-        entry['false_alarms'] = false_alarms(model, clip, min_score=args.min_score)
-        entry['exposure_probe'] = exposure_probe(model, clip, min_score=args.min_score)
-        entry['synthetic_probe'] = synthetic_probe(model, clip, min_score=args.min_score)
+        if args.arch == 'roi':
+            vals = []
+            for seq in clip.negative_eval_sequences:
+                img = clip.frames[seq]
+                x0 = max(0, img.shape[1] // 2 - data.CROP // 2)
+                y0 = max(0, img.shape[0] // 2 - data.CROP // 2)
+                vals.append(detect_roi(model, img[y0:y0 + data.CROP, x0:x0 + data.CROP])[0])
+            entry['false_alarms'] = (
+                {'frames': len(vals), 'max_score': round(max(vals), 3),
+                 'above_threshold': int(sum(v >= args.min_score for v in vals))} if vals else None
+            )
+            entry['exposure_probe'] = None
+            entry['synthetic_probe'] = None
+        else:
+            entry['false_alarms'] = false_alarms(model, clip, min_score=args.min_score)
+            entry['exposure_probe'] = exposure_probe(model, clip, min_score=args.min_score)
+            entry['synthetic_probe'] = synthetic_probe(model, clip, min_score=args.min_score)
         report[clip.name] = {'holdout': clip.holdout,
                              'negative_frames': {'train': len(clip.negative_train_sequences),
                                                  'eval': len(clip.negative_eval_sequences)}, **entry}
@@ -397,13 +505,18 @@ def main():
         },
     }, os.path.splitext(args.output)[0] + '.pt')
     model_cpu = model.to('cpu').eval()
-    torch.onnx.export(model_cpu, (torch.zeros(1, 3, 128, 128),), args.output, input_names=['image'],
-                      output_names=['heat', 'offset', 'contact'], opset_version=18, dynamo=False,
-                      dynamic_axes={'image': {2: 'h', 3: 'w'},
-                                    'heat': {2: 'out_h', 3: 'out_w'},
-                                    'offset': {2: 'out_h', 3: 'out_w'},
-                                    'contact': {2: 'out_h', 3: 'out_w'}})
-    manifest = {'model_sha256': digest(args.output), 'initial_checkpoint_sha256': initial_checkpoint_sha256,
+    if args.arch == 'roi':
+        torch.onnx.export(model_cpu, (torch.zeros(1, 3, 128, 128),), args.output, input_names=['image'],
+                          output_names=['xy', 'presence', 'contact'], opset_version=18, dynamo=False)
+    else:
+        torch.onnx.export(model_cpu, (torch.zeros(1, 3, 128, 128),), args.output, input_names=['image'],
+                          output_names=['heat', 'offset', 'contact'], opset_version=18, dynamo=False,
+                          dynamic_axes={'image': {2: 'h', 3: 'w'},
+                                        'heat': {2: 'out_h', 3: 'out_w'},
+                                        'offset': {2: 'out_h', 3: 'out_w'},
+                                        'contact': {2: 'out_h', 3: 'out_w'}})
+    manifest = {'model_sha256': digest(args.output), 'arch': args.arch,
+                'initial_checkpoint_sha256': initial_checkpoint_sha256,
                 'initial_checkpoint_provenance_status': initial_provenance_status,
                 'trained_clips': trained_clips, 'holdout_clips': holdout_clips,
                 'trained_video_sha256': trained_video_sha256,
