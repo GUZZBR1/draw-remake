@@ -1894,6 +1894,43 @@ TEST(PaperTrackerTest, SheetWithVisibleMarginsOnFiniteSaturatedMatIsLocked) {
     EXPECT_EQ(state.status, PaperStatus::Locked);
 }
 
+FramePacket makeDownscaledSheetWithTwoPixelSaturatedBacking(std::uint64_t sequence) {
+    constexpr int width = 960;
+    constexpr int height = 480;
+    constexpr int stride = width * 3;
+    std::vector<std::byte> pixels(static_cast<std::size_t>(stride) * static_cast<std::size_t>(height),
+                                  std::byte{45});
+    const auto fill = [&](const int x0, const int y0, const int x1, const int y1,
+                          const std::uint8_t b, const std::uint8_t g, const std::uint8_t r) {
+        for (int y = y0; y < y1; ++y) {
+            for (int x = x0; x < x1; ++x) {
+                std::byte* pixel = pixels.data() + static_cast<std::ptrdiff_t>(y) * stride +
+                                   static_cast<std::ptrdiff_t>(x) * 3;
+                pixel[0] = std::byte{b};
+                pixel[1] = std::byte{g};
+                pixel[2] = std::byte{r};
+            }
+        }
+    };
+    // The mat is only mildly saturated: a downsampled edge pixel that mixes it with white can
+    // still pass the paper mask even though its source footprint includes both backing pixels.
+    fill(0, 75, 603, 405, 150, 200, 200);
+    fill(2, 80, 601, 400, 215, 215, 215);
+    return FramePacket::fromVector(sequence, static_cast<drawremake::TimestampNs>(sequence) * 33'333'333,
+                                   width, height, PixelFormat::Bgr8, std::move(pixels), stride);
+}
+
+TEST(PaperTrackerTest, TwoSourcePixelsOfSaturatedBackingSurviveDownscaledContourFootprint) {
+    PaperTracker tracker;
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+        state = tracker.update(makeDownscaledSheetWithTwoPixelSaturatedBacking(sequence));
+    }
+    ASSERT_TRUE(state.image_to_normalized.has_value())
+        << "the mat ends at x=602, two original pixels beyond the sheet edge at x=600";
+    EXPECT_EQ(state.status, PaperStatus::Locked);
+}
+
 FramePacket makeTaperedSheetOnSaturatedDesk(std::uint64_t sequence) {
     constexpr int width = 480;
     constexpr int height = 360;
@@ -1984,6 +2021,50 @@ TEST(PaperTrackerTest, CroppedTaperedSheetCannotUseItsSaturatedFrameAsBacking) {
     }
     EXPECT_FALSE(state.image_to_normalized.has_value())
         << "the colored top rule ends at the tapered sheet edge and cannot corroborate its crop";
+}
+
+FramePacket makeCroppedSheetWithSlantedSaturatedTopPrint(std::uint64_t sequence) {
+    constexpr int width = 480;
+    constexpr int height = 360;
+    constexpr int stride = width * 3;
+    std::vector<std::byte> pixels(static_cast<std::size_t>(stride) * static_cast<std::size_t>(height),
+                                  std::byte{45});
+    const auto put = [&](const int x, const int y, const std::uint8_t b, const std::uint8_t g,
+                         const std::uint8_t r) {
+        std::byte* pixel = pixels.data() + static_cast<std::ptrdiff_t>(y) * stride +
+                           static_cast<std::ptrdiff_t>(x) * 3;
+        pixel[0] = std::byte{b};
+        pixel[1] = std::byte{g};
+        pixel[2] = std::byte{r};
+    };
+    for (int x = 0; x <= 410; ++x) {
+        const int top = 40 + x / 20;
+        for (int y = top; y < 320; ++y) {
+            put(x, y, 215, 215, 215);
+        }
+    }
+    for (int y = 40; y < 320; ++y) {
+        put(0, y, 50, 175, 175);
+        put(1, y, 50, 175, 175);
+    }
+    for (int x = 0; x <= 410; ++x) {
+        const int top = 40 + x / 20;
+        for (int y = top; y < std::min(top + 3, 320); ++y) {
+            put(x, y, 50, 175, 175);
+        }
+    }
+    return FramePacket::fromVector(sequence, static_cast<drawremake::TimestampNs>(sequence) * 33'333'333,
+                                   width, height, PixelFormat::Bgr8, std::move(pixels), stride);
+}
+
+TEST(PaperTrackerTest, CroppedSheetWithSlantedSaturatedTopPrintIsRejected) {
+    PaperTracker tracker;
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+        state = tracker.update(makeCroppedSheetWithSlantedSaturatedTopPrint(sequence));
+    }
+    EXPECT_FALSE(state.image_to_normalized.has_value())
+        << "the slanted top print ends at the physical edge and never reaches the backing";
 }
 
 FramePacket makeCroppedSheetWithSaturatedFramePrint(std::uint64_t sequence) {

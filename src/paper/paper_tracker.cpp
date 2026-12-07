@@ -359,14 +359,39 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
         const int mapped = static_cast<int>(std::ceil(footprint_end)) - 1;
         return std::clamp(mapped, 0, limit - 1);
     };
-    // The far edge can slope across a border contact. Find its contour intersection on each
-    // scanline instead of searching around one bounding-box extreme for all nine lines.
+    const bool far_side_is_high = edge == 0 || edge == 1;
+    float minimum_normal = std::numeric_limits<float>::infinity();
+    float maximum_normal = -std::numeric_limits<float>::infinity();
+    for (const cv::Point& point : contour) {
+        const float normal = static_cast<float>(horizontal ? point.x : point.y);
+        minimum_normal = std::min(minimum_normal, normal);
+        maximum_normal = std::max(maximum_normal, normal);
+    }
+    // Only segments that run along the side opposite the frame contact can support a projection
+    // beyond the contour span. The near corner and the slanted top/bottom can be closer, but they
+    // are not evidence for where the far sheet edge continues.
+    const auto isFarSideSegment = [&](const cv::Point& first_point, const cv::Point& second_point) {
+        const float first_tangent = static_cast<float>(horizontal ? first_point.y : first_point.x);
+        const float second_tangent = static_cast<float>(horizontal ? second_point.y : second_point.x);
+        const float first_normal = static_cast<float>(horizontal ? first_point.x : first_point.y);
+        const float second_normal = static_cast<float>(horizontal ? second_point.x : second_point.y);
+        const float tangent_length = std::abs(second_tangent - first_tangent);
+        const float normal_length = std::abs(second_normal - first_normal);
+        if (tangent_length < normal_length) {
+            return false;
+        }
+        const float midpoint = (first_normal + second_normal) * 0.5F;
+        const float halfway = (minimum_normal + maximum_normal) * 0.5F;
+        return far_side_is_high ? midpoint >= halfway : midpoint <= halfway;
+    };
+    // Find the far-side contour intersection on each scanline. If a scanline falls just outside
+    // the contact span, project only the opposite-side contour segment; never promote a nearby
+    // near-corner segment to a physical sheet edge.
     const auto contourFarSheetDistanceAt = [&](const int tangent) -> std::optional<int> {
         if (contour.size() < 3) {
             return std::nullopt;
         }
         const float processed_tangent = static_cast<float>(tangent) / static_cast<float>(scale_tangent);
-        const bool far_side_is_high = edge == 0 || edge == 1;
         float far_normal = far_side_is_high ? -std::numeric_limits<float>::infinity()
                                             : std::numeric_limits<float>::infinity();
         bool found_intersection = false;
@@ -378,6 +403,9 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
         for (std::size_t index = 0; index < contour.size(); ++index) {
             const cv::Point& first_point = contour[index];
             const cv::Point& second_point = contour[(index + 1) % contour.size()];
+            if (!isFarSideSegment(first_point, second_point)) {
+                continue;
+            }
             const float first_tangent = static_cast<float>(horizontal ? first_point.y : first_point.x);
             const float second_tangent = static_cast<float>(horizontal ? second_point.y : second_point.x);
             const float first_normal = static_cast<float>(horizontal ? first_point.x : first_point.y);
@@ -400,9 +428,9 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
         }
         const int processed_limit = horizontal ? processed_width : processed_height;
         if (!found_intersection) {
-            // The color evidence lies just outside the contour's contact span. Project the nearby
-            // far-side contour segment to that tangent, but withhold the hint if it is too far to
-            // support a reliable local estimate.
+            // The color evidence lies just outside the contact span. Project only the far-side
+            // contour segment selected above, and withhold the hint when its tangent is too far
+            // from this scanline.
             constexpr float kMaximumProjectionOriginalPixels = 24.0F;
             const float max_projection =
                 kMaximumProjectionOriginalPixels / static_cast<float>(scale_tangent);
@@ -410,6 +438,9 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
             for (std::size_t index = 0; index < contour.size(); ++index) {
                 const cv::Point& first_point = contour[index];
                 const cv::Point& second_point = contour[(index + 1) % contour.size()];
+                if (!isFarSideSegment(first_point, second_point)) {
+                    continue;
+                }
                 const float first_tangent = static_cast<float>(horizontal ? first_point.y : first_point.x);
                 const float second_tangent = static_cast<float>(horizontal ? second_point.y : second_point.x);
                 const float tangent_delta = second_tangent - first_tangent;
@@ -519,9 +550,69 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
     // most of them; a bridged margin shows it too, because the margin is really there. A genuine
     // cut shows nothing: the sheet fills the band, so every line reads flat paper.
     constexpr int kLines = 9;
-    int lines_with_step = 0;
+    std::array<int, kLines> offsets{};
+    std::array<std::optional<int>, kLines> verified_far_edges{};
+    std::vector<std::pair<int, int>> verified_far_edge_samples;
     for (int line = 0; line < kLines; ++line) {
         const int offset = first + (last - first) * line / std::max(1, kLines - 1);
+        offsets[static_cast<std::size_t>(line)] = offset;
+        verified_far_edges[static_cast<std::size_t>(line)] = originalFarSheetDistanceAt(offset);
+        if (verified_far_edges[static_cast<std::size_t>(line)].has_value() &&
+            (verified_far_edge_samples.empty() || verified_far_edge_samples.back().first != offset)) {
+            verified_far_edge_samples.emplace_back(
+                offset, *verified_far_edges[static_cast<std::size_t>(line)]);
+        }
+    }
+    const auto projectVerifiedFarSheetDistanceAt = [&](const int tangent) -> std::optional<int> {
+        if (verified_far_edge_samples.empty()) {
+            return std::nullopt;
+        }
+        constexpr int kMaximumSupportGap = 24;
+        const auto upper = std::lower_bound(
+            verified_far_edge_samples.begin(), verified_far_edge_samples.end(), tangent,
+            [](const std::pair<int, int>& sample, const int value) { return sample.first < value; });
+        std::size_t nearest = upper == verified_far_edge_samples.end()
+                                  ? verified_far_edge_samples.size() - 1
+                                  : static_cast<std::size_t>(upper - verified_far_edge_samples.begin());
+        if (nearest > 0 &&
+            std::abs(verified_far_edge_samples[nearest - 1].first - tangent) <
+                std::abs(verified_far_edge_samples[nearest].first - tangent)) {
+            --nearest;
+        }
+        if (std::abs(verified_far_edge_samples[nearest].first - tangent) > kMaximumSupportGap) {
+            return std::nullopt;
+        }
+        if (verified_far_edge_samples.size() == 1) {
+            return verified_far_edge_samples.front().second;
+        }
+
+        std::size_t first_sample = 0;
+        std::size_t second_sample = 1;
+        if (upper != verified_far_edge_samples.begin() && upper != verified_far_edge_samples.end()) {
+            first_sample = static_cast<std::size_t>(upper - verified_far_edge_samples.begin() - 1);
+            second_sample = first_sample + 1;
+        } else if (upper == verified_far_edge_samples.end()) {
+            second_sample = verified_far_edge_samples.size() - 1;
+            first_sample = second_sample - 1;
+        }
+        const auto& first_sample_value = verified_far_edge_samples[first_sample];
+        const auto& second_sample_value = verified_far_edge_samples[second_sample];
+        const double tangent_delta = static_cast<double>(second_sample_value.first - first_sample_value.first);
+        if (tangent_delta <= 0.0) {
+            return std::nullopt;
+        }
+        const double fraction = static_cast<double>(tangent - first_sample_value.first) / tangent_delta;
+        const double projected = static_cast<double>(first_sample_value.second) +
+                                 fraction * static_cast<double>(second_sample_value.second -
+                                                               first_sample_value.second);
+        if (projected < 0.0 || projected >= static_cast<double>(limit)) {
+            return std::nullopt;
+        }
+        return static_cast<int>(std::lround(projected));
+    };
+    int lines_with_step = 0;
+    for (int line = 0; line < kLines; ++line) {
+        const int offset = offsets[static_cast<std::size_t>(line)];
         std::vector<double> profile(static_cast<std::size_t>(band) + 1U);
         std::vector<std::uint8_t> paper_profile(static_cast<std::size_t>(band) + 1U);
         std::vector<std::uint8_t> saturated_profile(static_cast<std::size_t>(band) + 1U);
@@ -576,10 +667,10 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
                         reference = candidate;
                     }
                 }
-                const std::optional<int> original_far_edge = originalFarSheetDistanceAt(offset);
+                const std::optional<int> original_far_edge = verified_far_edges[static_cast<std::size_t>(line)];
                 corroborated = original_far_edge.has_value() &&
                                saturatedSurfaceContinuesBeyondSpan(*hsv, edge, first, last, reference,
-                                                                   contourFarSheetDistanceAt);
+                                                                   projectVerifiedFarSheetDistanceAt);
             }
             if (corroborated) {
                 ++lines_with_step;
