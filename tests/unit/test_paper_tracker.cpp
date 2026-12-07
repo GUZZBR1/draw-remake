@@ -1894,6 +1894,48 @@ TEST(PaperTrackerTest, SheetWithVisibleMarginsOnFiniteSaturatedMatIsLocked) {
     EXPECT_EQ(state.status, PaperStatus::Locked);
 }
 
+FramePacket makeTaperedSheetOnSaturatedDesk(std::uint64_t sequence) {
+    constexpr int width = 480;
+    constexpr int height = 360;
+    constexpr int stride = width * 3;
+    std::vector<std::byte> pixels(static_cast<std::size_t>(stride) * static_cast<std::size_t>(height));
+    const auto put = [&](const int x, const int y, const std::uint8_t b, const std::uint8_t g,
+                         const std::uint8_t r) {
+        std::byte* pixel = pixels.data() + static_cast<std::ptrdiff_t>(y) * stride +
+                           static_cast<std::ptrdiff_t>(x) * 3;
+        pixel[0] = std::byte{b};
+        pixel[1] = std::byte{g};
+        pixel[2] = std::byte{r};
+    };
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            put(x, y, 50, 175, 175);
+        }
+    }
+    for (int y = 40; y < 320; ++y) {
+        const float fraction = static_cast<float>(y - 40) / 279.0F;
+        const int right = static_cast<int>(std::lround(410.0F - fraction * 55.0F));
+        for (int x = 2; x <= right; ++x) {
+            put(x, y, 215, 215, 215);
+        }
+    }
+    return FramePacket::fromVector(sequence, static_cast<drawremake::TimestampNs>(sequence) * 33'333'333,
+                                   width, height, PixelFormat::Bgr8, std::move(pixels), stride);
+}
+
+TEST(PaperTrackerTest, FullyVisibleTaperedSheetOnSaturatedDeskIsLocked) {
+    PaperTracker tracker;
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+        state = tracker.update(makeTaperedSheetOnSaturatedDesk(sequence));
+    }
+    ASSERT_TRUE(state.image_to_normalized.has_value())
+        << "the visible right edge shifts 55 pixels across the left-border contact span";
+    EXPECT_EQ(state.status, PaperStatus::Locked);
+    EXPECT_NEAR(state.corners_image[1].x, 410.0F, 8.0F);
+    EXPECT_NEAR(state.corners_image[2].x, 355.0F, 8.0F);
+}
+
 FramePacket makeCroppedSheetWithSaturatedFramePrint(std::uint64_t sequence) {
     constexpr int width = 640;
     constexpr int height = 480;

@@ -308,7 +308,7 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
                                   const int from_px,
                                   const int to_px,
                                   const int band_px,
-                                  const cv::Rect& contour_bounds,
+                                  const std::vector<cv::Point>& contour,
                                   const int processed_width,
                                   const int processed_height,
                                   const double foreground_threshold) {
@@ -343,31 +343,71 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
         const int mapped = static_cast<int>(std::ceil(footprint_end)) - 1;
         return std::clamp(mapped, 0, limit - 1);
     };
-    int far_sheet_distance = 0;
-    switch (edge) {
-        case 0:
-            far_sheet_distance = to_original_normal_last(contour_bounds.x + contour_bounds.width - 1);
-            break;
-        case 1:
-            far_sheet_distance = to_original_normal_last(contour_bounds.y + contour_bounds.height - 1);
-            break;
-        case 2:
-            far_sheet_distance = (width - 1) - to_original_normal_first(contour_bounds.x);
-            break;
-        default:
-            far_sheet_distance = (height - 1) - to_original_normal_first(contour_bounds.y);
-            break;
-    }
+    // The far edge can slope across a border contact. Find its contour intersection on each
+    // scanline instead of searching around one bounding-box extreme for all nine lines.
+    const auto contourFarSheetDistanceAt = [&](const int tangent) -> std::optional<int> {
+        if (contour.size() < 3) {
+            return std::nullopt;
+        }
+        const float processed_tangent = static_cast<float>(tangent) / static_cast<float>(scale_tangent);
+        const bool far_side_is_high = edge == 0 || edge == 1;
+        float far_normal = far_side_is_high ? -std::numeric_limits<float>::infinity()
+                                            : std::numeric_limits<float>::infinity();
+        bool found_intersection = false;
+        const auto consider = [&](const float candidate) {
+            far_normal = far_side_is_high ? std::max(far_normal, candidate)
+                                          : std::min(far_normal, candidate);
+            found_intersection = true;
+        };
+        for (std::size_t index = 0; index < contour.size(); ++index) {
+            const cv::Point& first_point = contour[index];
+            const cv::Point& second_point = contour[(index + 1) % contour.size()];
+            const float first_tangent = static_cast<float>(horizontal ? first_point.y : first_point.x);
+            const float second_tangent = static_cast<float>(horizontal ? second_point.y : second_point.x);
+            const float first_normal = static_cast<float>(horizontal ? first_point.x : first_point.y);
+            const float second_normal = static_cast<float>(horizontal ? second_point.x : second_point.y);
+            if (std::abs(second_tangent - first_tangent) < 1.0e-4F) {
+                if (std::abs(processed_tangent - first_tangent) <= 0.5F) {
+                    consider(first_normal);
+                    consider(second_normal);
+                }
+                continue;
+            }
+            if (processed_tangent < std::min(first_tangent, second_tangent) - 0.5F ||
+                processed_tangent > std::max(first_tangent, second_tangent) + 0.5F) {
+                continue;
+            }
+            const float fraction = std::clamp((processed_tangent - first_tangent) /
+                                                  (second_tangent - first_tangent),
+                                              0.0F, 1.0F);
+            consider(first_normal + fraction * (second_normal - first_normal));
+        }
+        if (!found_intersection) {
+            return std::nullopt;
+        }
+        const int processed_limit = horizontal ? processed_width : processed_height;
+        const int processed_index = std::clamp(
+            far_side_is_high ? static_cast<int>(std::ceil(far_normal))
+                             : static_cast<int>(std::floor(far_normal)),
+            0, processed_limit - 1);
+        const int original_coordinate = far_side_is_high ? to_original_normal_last(processed_index)
+                                                         : to_original_normal_first(processed_index);
+        return far_side_is_high ? original_coordinate : (limit - 1) - original_coordinate;
+    };
     // The mask contour can stop inside a printed border. Confirm the far edge again on original
     // pixels along this contact line: paper must continue up to a coherent transition to a
-    // non-paper surface near the contour's full source footprint.
+    // non-paper surface near the full source footprint of the local opposite-side intersection.
     const auto originalFarSheetDistanceAt = [&](const int tangent) -> std::optional<int> {
         if (hsv == nullptr || hsv->empty()) {
             return std::nullopt;
         }
+        const std::optional<int> contour_far_edge = contourFarSheetDistanceAt(tangent);
+        if (!contour_far_edge.has_value()) {
+            return std::nullopt;
+        }
         const int search_radius = std::max(8, static_cast<int>(std::ceil(scale_normal * 6.0)));
-        const int first_boundary = std::max(3, far_sheet_distance - search_radius);
-        const int last_boundary = std::min(limit - 2, far_sheet_distance + search_radius);
+        const int first_boundary = std::max(3, *contour_far_edge - search_radius);
+        const int last_boundary = std::min(limit - 2, *contour_far_edge + search_radius);
         const auto is_paper = [&](const int distance) {
             int x = 0;
             int y = 0;
@@ -399,7 +439,7 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
                 continue;
             }
             const int score = paper_inside + (outside_samples - paper_outside);
-            const int hint_distance = std::abs((boundary - 1) - far_sheet_distance);
+            const int hint_distance = std::abs((boundary - 1) - *contour_far_edge);
             if (score > best_score || (score == best_score && hint_distance < best_hint_distance)) {
                 best_boundary = boundary;
                 best_score = score;
@@ -504,7 +544,6 @@ bool coincidesWithFrameBorder(const std::vector<cv::Point>& contour,
     if (width <= 0 || height <= 0 || contour.size() < 3) {
         return false;
     }
-    const cv::Rect contour_bounds = cv::boundingRect(contour);
     // Small on purpose: the band only has to be wide enough to catch a contour that literally
     // traces the frame. A wide band would also swallow a real sheet framed close to the edges,
     // which is exactly the framing this criterion exists to keep alive. Inside std::max both
@@ -646,14 +685,14 @@ bool coincidesWithFrameBorder(const std::vector<cv::Point>& contour,
                 // Degenerate: length recorded but no usable span. Fall back to the whole border.
                 explained = originalShowsSheetEdgeInSpan(
                     original.gray, original.hsv.empty() ? nullptr : &original.hsv, edge, 0,
-                    (edge == 0 || edge == 2) ? height - 1 : width - 1, contour_band, contour_bounds,
+                    (edge == 0 || edge == 2) ? height - 1 : width - 1, contour_band, contour,
                     width, height, foreground_threshold);
             } else {
                 for (const BorderContact& contact : list) {
                     if (originalShowsSheetEdgeInSpan(original.gray,
                                                      original.hsv.empty() ? nullptr : &original.hsv,
                                                      edge, contact.from_px, contact.to_px, contour_band,
-                                                     contour_bounds, width, height, foreground_threshold)) {
+                                                     contour, width, height, foreground_threshold)) {
                         explained = true;
                         break;
                     }
