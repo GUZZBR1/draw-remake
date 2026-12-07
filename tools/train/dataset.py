@@ -17,6 +17,7 @@ import numpy as np
 SCALE = 0.5          # model works on half-resolution frames
 CROP = 128           # training crop, model pixels
 STRIDE = 4
+TEMPORAL = False     # roi2f: also load frame t-1 of every labelled record
 
 
 def sha256_file(path):
@@ -101,6 +102,12 @@ class Clip:
         for a, b in self.negative_ranges:
             wanted.update(range(a, b + 1))
         self.frames = load_frames(video, wanted)
+        self.prev = {}
+        if TEMPORAL:  # frame t-1 of each labelled record; falls back to t at the clip start
+            before = {r['sequence'] - 1 for r in self.records if r['sequence'] > 0}
+            previous = load_frames(video, before)
+            self.prev = {r['sequence']: previous.get(r['sequence'] - 1, self.frames[r['sequence']])
+                         for r in self.records}
         # Sheet area in model pixels where tips may appear; the whole frame when not declared.
         height, width = next(iter(self.frames.values())).shape[:2]
         region = meta.get('region')
@@ -328,3 +335,37 @@ def encode(tip, contact=None):
             contact_target[0, cell[1], cell[0]] = float(contact)
             contact_mask[0, cell[1], cell[0]] = 1
     return heat, offset, mask, contact_target, contact_mask
+
+
+class TemporalSampler:
+    """roi2f samples: 6 channels [t-1, t]. Real positives warp both frames identically; everything else
+    is a static pair with a small shift (what the runtime feeds right after a gap, when history resets)."""
+
+    def __init__(self, clips):
+        self.base = Sampler(clips)
+        self.pairs = {'touch': [], 'hover': [], None: []}
+        for clip in clips:
+            if clip.holdout:
+                continue
+            for r in clip.block('train'):
+                if r.get('visibility') == 'visible':
+                    self.pairs.setdefault(r.get('contact'), []).append(
+                        (clip.prev[r['sequence']], clip.frames[r['sequence']], np.array(r['tip_image']) * SCALE,
+                         r.get('contact')))
+        self.pairs = {k: v for k, v in self.pairs.items() if v}
+
+    def sample(self, rng):
+        if rng.random() < 0.55 and self.pairs:
+            keys = list(self.pairs)
+            group = self.pairs[keys[rng.integers(len(keys))]]
+            before, now, center, raw_contact = group[rng.integers(len(group))]
+            target = rng.uniform(16, CROP - 16, 2)
+            angle, scale, flip = rng.uniform(-math.pi, math.pi), rng.uniform(0.5, 1.6), rng.choice([-1, 1])
+            seed = int(rng.integers(1 << 31))
+            pair = [photometric(warp(img, center, target, angle, scale, flip), np.random.default_rng(seed))
+                    for img in (before, now)]
+            return np.concatenate(pair, axis=2), target, {'touch': 1.0, 'hover': 0.0}.get(raw_contact)
+        image, tip, contact = self.base.sample(rng)
+        shift = np.float32([[1, 0, rng.uniform(-3, 3)], [0, 1, rng.uniform(-3, 3)]])
+        before = cv2.warpAffine(image, shift, (CROP, CROP), borderMode=cv2.BORDER_REFLECT)
+        return np.concatenate([before, image], axis=2), tip, contact

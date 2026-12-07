@@ -70,14 +70,16 @@ def roi_loss_function(xy, pres, cont, tx, ty, present, c_val, c_mask):
 
 
 @torch.no_grad()
-def detect_roi(model, roi):
+def detect_roi(model, roi, before=None):
     device = next(model.parameters()).device
+    if before is not None:
+        roi = np.concatenate([before, roi], axis=2)
     tensor = torch.from_numpy(roi.transpose(2, 0, 1).copy()).float().to(device)[None] / 255
     xy, pres, cont = model(tensor)
     return float(pres[0, 0]), float(xy[0, 0]) * roi.shape[1], float(xy[0, 1]) * roi.shape[0], float(cont[0, 0])
 
 
-def score_roi(model, clip, split, seed=42):
+def score_roi(model, clip, split, seed=42, temporal=False):
     rng = np.random.default_rng(seed)
     errors, scores, hidden, frames = [], [], [], []
     for record in clip.block(split):
@@ -85,12 +87,14 @@ def score_roi(model, clip, split, seed=42):
         if visibility is None:
             continue
         img = clip.frames[record['sequence']]
+        prev = clip.prev.get(record['sequence']) if temporal else None
         if visibility == 'visible':
             tx, ty = record['tip_image']
             jx, jy = rng.uniform(-24, 24, 2)
             x0 = max(0, min(img.shape[1] - data.CROP, int(round(tx + jx)) - data.CROP // 2))
             y0 = max(0, min(img.shape[0] - data.CROP, int(round(ty + jy)) - data.CROP // 2))
-            value, px, py, cp = detect_roi(model, img[y0:y0 + data.CROP, x0:x0 + data.CROP])
+            value, px, py, cp = detect_roi(model, img[y0:y0 + data.CROP, x0:x0 + data.CROP],
+                                           None if prev is None else prev[y0:y0 + data.CROP, x0:x0 + data.CROP])
             err = math.dist((x0 + px, y0 + py), (tx, ty))
             errors.append(err)
             scores.append(value)
@@ -100,7 +104,8 @@ def score_roi(model, clip, split, seed=42):
         else:
             x0 = max(0, img.shape[1] // 2 - data.CROP // 2)
             y0 = max(0, img.shape[0] // 2 - data.CROP // 2)
-            value, _, _, cp = detect_roi(model, img[y0:y0 + data.CROP, x0:x0 + data.CROP])
+            value, _, _, cp = detect_roi(model, img[y0:y0 + data.CROP, x0:x0 + data.CROP],
+                                         None if prev is None else prev[y0:y0 + data.CROP, x0:x0 + data.CROP])
             hidden.append(value)
             frame = {'sequence': record['sequence'], 'visibility': visibility, 'score': round(value, 4),
                      'contact_probability': round(cp, 4)}
@@ -360,14 +365,17 @@ def main():
                         help='explicitly allow loading a legacy checkpoint without provenance metadata')
     parser.add_argument('--min-score', type=float, default=DETECTION_SCORE,
                         help='runtime detection score threshold used for selection and reporting')
-    parser.add_argument('--arch', choices=('heatmap', 'roi'), default='heatmap',
-                        help='heatmap (full-frame 1/2-res TipNet) or roi (native 1:1 128x128 RoiTipNet)')
+    parser.add_argument('--arch', choices=('heatmap', 'roi', 'roi2f'), default='heatmap',
+                        help='heatmap (full-frame 1/2-res TipNet) roi (native 1:1 128x128 RoiTipNet) or roi2f (same, 6-channel [t-1, t] input)')
     parser.add_argument('--learning-rate', type=float, default=3e-3)
     args = parser.parse_args()
     validate_min_score(args.min_score)
-    if args.arch == 'roi':
+    is_roi = args.arch in ('roi', 'roi2f')
+    temporal = args.arch == 'roi2f'
+    if is_roi:
         data.SCALE = 1.0
         data.CROP = 128
+    data.TEMPORAL = temporal
 
     basenames = [os.path.basename(video) for video, _ in args.clip]
     duplicated = sorted({name for name in basenames if basenames.count(name) > 1})
@@ -381,16 +389,16 @@ def main():
     unknown = set(args.holdout) - {c.name for c in clips}
     if unknown:
         raise ValueError(f'--holdout sem clip correspondente: {sorted(unknown)}')
-    sampler = data.Sampler(clips)
+    sampler = data.TemporalSampler(clips) if temporal else data.Sampler(clips)
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     if device.type == 'cuda':
         torch.backends.cudnn.benchmark = True
     num_workers = min(4, os.cpu_count() or 2)
-    stream_cls = RoiStream if args.arch == 'roi' else Stream
+    stream_cls = RoiStream if is_roi else Stream
     loader = torch.utils.data.DataLoader(stream_cls(sampler, args.seed), batch_size=48, num_workers=num_workers,
                                          pin_memory=(device.type == 'cuda'), persistent_workers=(num_workers > 0))
-    model = RoiTipNet() if args.arch == 'roi' else TipNet()
+    model = RoiTipNet(in_channels=6 if temporal else 3) if is_roi else TipNet()
     initial_checkpoint_sha256 = None
     initial_provenance_status = 'none'
     parent_provenance = None
@@ -422,7 +430,7 @@ def main():
             iterator = iter(loader)
         step += 1
         model.train()
-        if args.arch == 'roi':
+        if is_roi:
             images, tx, ty, present, c_val, c_mask = next(iterator)
             images = images.to(device).float() / 255
             loss = roi_loss_function(*model(images), tx.to(device), ty.to(device),
@@ -439,8 +447,8 @@ def main():
         schedule.step()
         if step % 500 == 0 or step == args.iterations:
             model.eval()
-            if args.arch == 'roi':
-                pieces = [score_roi(model, clip, 'val') for clip in clips if not clip.holdout]
+            if is_roi:
+                pieces = [score_roi(model, clip, 'val', temporal=temporal) for clip in clips if not clip.holdout]
                 errors = np.concatenate([p[0] for p in pieces]) if pieces else np.array([])
                 val_scores = np.concatenate([p[1] for p in pieces]) if pieces else np.array([])
             else:
@@ -459,17 +467,18 @@ def main():
     for clip in clips:
         entry = {}
         for split in ('train', 'val', 'test'):
-            errors, scores, hidden, frames = score_roi(model, clip, split) if args.arch == 'roi' else score(model, clip, split)
+            errors, scores, hidden, frames = score_roi(model, clip, split, temporal=temporal) if is_roi else score(model, clip, split)
             if len(errors) or len(hidden):
                 entry[split] = summarize(errors, scores, hidden, frames, min_score=args.min_score)
                 metrics[f'{clip.name}:{split}'] = {k: v for k, v in entry[split].items() if k != 'frames'}
-        if args.arch == 'roi':
+        if is_roi:
             vals = []
             for seq in clip.negative_eval_sequences:
                 img = clip.frames[seq]
                 x0 = max(0, img.shape[1] // 2 - data.CROP // 2)
                 y0 = max(0, img.shape[0] // 2 - data.CROP // 2)
-                vals.append(detect_roi(model, img[y0:y0 + data.CROP, x0:x0 + data.CROP])[0])
+                crop = (slice(y0, y0 + data.CROP), slice(x0, x0 + data.CROP))
+                vals.append(detect_roi(model, img[crop], img[crop] if temporal else None)[0])
             entry['false_alarms'] = (
                 {'frames': len(vals), 'max_score': round(max(vals), 3),
                  'above_threshold': int(sum(v >= args.min_score for v in vals))} if vals else None
@@ -505,8 +514,9 @@ def main():
         },
     }, os.path.splitext(args.output)[0] + '.pt')
     model_cpu = model.to('cpu').eval()
-    if args.arch == 'roi':
-        torch.onnx.export(model_cpu, (torch.zeros(1, 3, 128, 128),), args.output, input_names=['image'],
+    channels = 6 if temporal else 3
+    if is_roi:
+        torch.onnx.export(model_cpu, (torch.zeros(1, channels, 128, 128),), args.output, input_names=['image'],
                           output_names=['xy', 'presence', 'contact'], opset_version=18, dynamo=False)
     else:
         torch.onnx.export(model_cpu, (torch.zeros(1, 3, 128, 128),), args.output, input_names=['image'],
@@ -525,7 +535,7 @@ def main():
                 'selected_step': best[3], 'detection_score': args.min_score,
                 'annotations_sha256': annotations_sha256,
                 'parameters': sum(p.numel() for p in model.parameters()), 'metrics': metrics,
-                'smoke_input_shapes': {'image': [1, 3, 128, 128]}, 'clips': report}
+                'smoke_input_shapes': {'image': [1, channels if is_roi else 3, 128, 128]}, 'clips': report}
     with open(os.path.splitext(args.output)[0] + '.json', 'w', encoding='utf-8') as handle:
         json.dump(manifest, handle, indent=1)
     print(json.dumps(report))
