@@ -8,6 +8,9 @@
 #include <limits>
 #include <vector>
 
+#include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
+
 #include "capture/synthetic_frame_source.hpp"
 #include "core/corner_ordering.hpp"
 #include "core/frame.hpp"
@@ -1931,6 +1934,136 @@ TEST(PaperTrackerTest, TwoSourcePixelsOfSaturatedBackingSurviveDownscaledContour
     EXPECT_EQ(state.status, PaperStatus::Locked);
 }
 
+FramePacket makeDownscaledCroppedSheetWithMatchingPrintedFrame(std::uint64_t sequence,
+                                                               const bool bottom_rule = false) {
+    constexpr int width = 960;
+    constexpr int height = 480;
+    constexpr int stride = width * 3;
+    std::vector<std::byte> pixels(static_cast<std::size_t>(stride) * static_cast<std::size_t>(height),
+                                  std::byte{45});
+    const auto fill = [&](const int x0, const int y0, const int x1, const int y1,
+                          const std::uint8_t b, const std::uint8_t g, const std::uint8_t r) {
+        for (int y = y0; y < y1; ++y) {
+            for (int x = x0; x < x1; ++x) {
+                std::byte* pixel = pixels.data() + static_cast<std::ptrdiff_t>(y) * stride +
+                                   static_cast<std::ptrdiff_t>(x) * 3;
+                pixel[0] = std::byte{b};
+                pixel[1] = std::byte{g};
+                pixel[2] = std::byte{r};
+            }
+        }
+    };
+    constexpr std::uint8_t print_b = 150;
+    constexpr std::uint8_t print_g = 200;
+    constexpr std::uint8_t print_r = 200;
+    fill(0, 80, 603, 400, 215, 215, 215);
+    fill(0, 80, 2, 400, print_b, print_g, print_r);
+    fill(601, 80, 603, 400, print_b, print_g, print_r);
+    fill(0, 80, 603, 82, print_b, print_g, print_r);
+    if (bottom_rule) {
+        fill(0, 398, 603, 400, print_b, print_g, print_r);
+    }
+    return FramePacket::fromVector(sequence, static_cast<drawremake::TimestampNs>(sequence) * 33'333'333,
+                                   width, height, PixelFormat::Bgr8, std::move(pixels), stride);
+}
+
+TEST(PaperTrackerTest, DownscaledCroppedPrintedFrameCannotUseMatchingTopRuleAsBacking) {
+    PaperTracker tracker;
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+        state = tracker.update(makeDownscaledCroppedSheetWithMatchingPrintedFrame(sequence));
+    }
+    EXPECT_FALSE(state.image_to_normalized.has_value())
+        << "the printed top rule ends at the physical sheet edge and cannot establish a visible margin";
+}
+
+TEST(PaperTrackerTest, DownscaledTwoPixelPrintedFrameCannotCorroborateItsOwnBacking) {
+    PaperTracker tracker;
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+        state = tracker.update(makeDownscaledCroppedSheetWithMatchingPrintedFrame(sequence, true));
+    }
+    EXPECT_FALSE(state.image_to_normalized.has_value())
+        << "thin printed rules on both ends are still on the cropped sheet, not backing";
+}
+
+FramePacket jpegRoundTrip(const FramePacket& raw) {
+    cv::Mat source(raw.height, raw.width, CV_8UC3, const_cast<std::byte*>(raw.data()), raw.stride_bytes);
+    std::vector<unsigned char> encoded;
+    cv::imencode(".jpg", source, encoded, {cv::IMWRITE_JPEG_QUALITY, 90});
+    const cv::Mat decoded = cv::imdecode(encoded, cv::IMREAD_COLOR);
+    std::vector<std::byte> pixels(static_cast<std::size_t>(raw.stride_bytes) *
+                                  static_cast<std::size_t>(raw.height));
+    for (int y = 0; y < raw.height; ++y) {
+        for (int x = 0; x < raw.width; ++x) {
+            const cv::Vec3b color = decoded.at<cv::Vec3b>(y, x);
+            std::byte* pixel = pixels.data() + static_cast<std::ptrdiff_t>(y) * raw.stride_bytes +
+                               static_cast<std::ptrdiff_t>(x) * 3;
+            for (int channel = 0; channel < 3; ++channel) {
+                pixel[channel] = std::byte{color[channel]};
+            }
+        }
+    }
+    return FramePacket::fromVector(raw.sequence, raw.timestamp_ns, raw.width, raw.height,
+                                   PixelFormat::Bgr8, std::move(pixels), raw.stride_bytes);
+}
+
+TEST(PaperTrackerTest, JpegCroppedPrintedFrameCannotUseMatchingTopRuleAsBacking) {
+    PaperTracker tracker;
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+        state = tracker.update(jpegRoundTrip(makeDownscaledCroppedSheetWithMatchingPrintedFrame(sequence)));
+    }
+    EXPECT_FALSE(state.image_to_normalized.has_value())
+        << "JPEG artifacts must not turn a printed rule into evidence of backing";
+}
+
+TEST(PaperTrackerTest, JpegTwoPixelPrintedFrameCannotCorroborateItsOwnBacking) {
+    PaperTracker tracker;
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+        state = tracker.update(jpegRoundTrip(
+            makeDownscaledCroppedSheetWithMatchingPrintedFrame(sequence, true)));
+    }
+    EXPECT_FALSE(state.image_to_normalized.has_value())
+        << "JPEG bleed around two-pixel rules must not make both endpoints independent backing evidence";
+}
+
+FramePacket makeDownscaledMatVisibleAtOnlyOneContactEnd(std::uint64_t sequence) {
+    constexpr int width = 960;
+    constexpr int height = 480;
+    constexpr int stride = width * 3;
+    std::vector<std::byte> pixels(static_cast<std::size_t>(stride) * static_cast<std::size_t>(height),
+                                  std::byte{45});
+    const auto fill = [&](const int x0, const int y0, const int x1, const int y1,
+                          const std::uint8_t b, const std::uint8_t g, const std::uint8_t r) {
+        for (int y = y0; y < y1; ++y) {
+            for (int x = x0; x < x1; ++x) {
+                std::byte* pixel = pixels.data() + static_cast<std::ptrdiff_t>(y) * stride +
+                                   static_cast<std::ptrdiff_t>(x) * 3;
+                pixel[0] = std::byte{b};
+                pixel[1] = std::byte{g};
+                pixel[2] = std::byte{r};
+            }
+        }
+    };
+    fill(0, 75, 640, 399, 150, 200, 200);
+    fill(2, 81, 601, 400, 215, 215, 215);
+    return FramePacket::fromVector(sequence, static_cast<drawremake::TimestampNs>(sequence) * 33'333'333,
+                                   width, height, PixelFormat::Bgr8, std::move(pixels), stride);
+}
+
+TEST(PaperTrackerTest, DownscaledOddContactEndpointFindsNearbyBackingEvidence) {
+    PaperTracker tracker;
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+        state = tracker.update(makeDownscaledMatVisibleAtOnlyOneContactEnd(sequence));
+    }
+    ASSERT_TRUE(state.image_to_normalized.has_value())
+        << "a verified edge one source row inside the contact must support backing at the other end";
+    EXPECT_EQ(state.status, PaperStatus::Locked);
+}
+
 FramePacket makeTaperedSheetOnSaturatedDesk(std::uint64_t sequence) {
     constexpr int width = 480;
     constexpr int height = 360;
@@ -1971,6 +2104,39 @@ TEST(PaperTrackerTest, FullyVisibleTaperedSheetOnSaturatedDeskIsLocked) {
     EXPECT_EQ(state.status, PaperStatus::Locked);
     EXPECT_NEAR(state.corners_image[1].x, 410.0F, 8.0F);
     EXPECT_NEAR(state.corners_image[2].x, 355.0F, 8.0F);
+}
+
+FramePacket makePerspectiveTaperedSheetOnSaturatedMat(std::uint64_t sequence) {
+    constexpr int width = 960;
+    constexpr int height = 720;
+    constexpr int stride = width * 3;
+    cv::Mat image(height, width, CV_8UC3, cv::Scalar(50, 175, 175));
+    const cv::Point corners[] = {{2, 360}, {865, 120}, {215, 639}, {2, 639}};
+    cv::fillConvexPoly(image, corners, 4, cv::Scalar(215, 215, 215));
+    std::vector<std::byte> pixels(static_cast<std::size_t>(stride) * static_cast<std::size_t>(height));
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const cv::Vec3b color = image.at<cv::Vec3b>(y, x);
+            std::byte* pixel = pixels.data() + static_cast<std::ptrdiff_t>(y) * stride +
+                               static_cast<std::ptrdiff_t>(x) * 3;
+            for (int channel = 0; channel < 3; ++channel) {
+                pixel[channel] = std::byte{color[channel]};
+            }
+        }
+    }
+    return FramePacket::fromVector(sequence, static_cast<drawremake::TimestampNs>(sequence) * 33'333'333,
+                                   width, height, PixelFormat::Bgr8, std::move(pixels), stride);
+}
+
+TEST(PaperTrackerTest, PerspectiveTaperedSheetKeepsFarEdgeIntersectionsPastContourMidpoint) {
+    PaperTracker tracker;
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+        state = tracker.update(makePerspectiveTaperedSheetOnSaturatedMat(sequence));
+    }
+    ASSERT_TRUE(state.image_to_normalized.has_value())
+        << "each scanline must use its farthest actual intersection even when it is inside the global midpoint";
+    EXPECT_EQ(state.status, PaperStatus::Locked);
 }
 
 FramePacket makeCroppedTaperedSheetWithSaturatedFrame(std::uint64_t sequence) {

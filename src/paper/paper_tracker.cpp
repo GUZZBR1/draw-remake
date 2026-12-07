@@ -209,6 +209,11 @@ bool similarSaturatedSurface(const cv::Vec3b& reference, const cv::Vec3b& pixel)
            std::abs(static_cast<int>(reference[2]) - static_cast<int>(pixel[2])) <= 80;
 }
 
+struct FarSheetEdgeEstimate {
+    int last_paper_pixel = 0;
+    int contour_footprint = 0;
+};
+
 // A saturated strip at the frame edge is ambiguous: it may be backing, or print on a cropped sheet.
 // Corroborate it only when the same color continues beyond the contact span and past an independently
 // visible far sheet edge in the original image.
@@ -218,6 +223,7 @@ bool saturatedSurfaceContinuesBeyondSpan(const cv::Mat& hsv,
                                          const int first,
                                          const int last,
                                          const cv::Vec3b& reference,
+                                         const int required_past_footprint,
                                          FarSheetDistanceAt&& far_sheet_distance_at) {
     if (hsv.empty()) {
         return false;
@@ -230,12 +236,15 @@ bool saturatedSurfaceContinuesBeyondSpan(const cv::Mat& hsv,
     // frame can also extend beyond the low-chroma contour, so compare its inward run with the
     // independently measured far sheet edge before counting it as backing.
     constexpr int kMaximumExtension = 24;
-    constexpr int kRequiredRun = 2;
+    // A two-pixel rule can sit just beyond the contour at both ends and mimic backing. Require a
+    // longer contiguous tangent run before either end can contribute corroborating evidence.
+    constexpr int kRequiredRun = 3;
     constexpr int kMinimumInwardBand = 3;
     constexpr int kRequiredPastSheet = 2;
-    const auto inwardColorStopsAtSheet = [&](const int tangent) {
+    enum class InwardColorEvidence { None, Shallow, Ambiguous, Backing };
+    const auto inwardColorEvidenceAt = [&](const int tangent) {
         const int inward_limit = (edge == 0 || edge == 2) ? width : height;
-        const std::optional<int> far_sheet_distance = far_sheet_distance_at(tangent);
+        const std::optional<FarSheetEdgeEstimate> far_sheet_edge = far_sheet_distance_at(tangent);
         int matching_depth = 0;
         bool reaches_opposite_frame = false;
         for (int depth = 0; depth < inward_limit; ++depth) {
@@ -252,27 +261,47 @@ bool saturatedSurfaceContinuesBeyondSpan(const cv::Mat& hsv,
             }
             ++matching_depth;
             reaches_opposite_frame = depth + 1 == inward_limit;
-            if (far_sheet_distance.has_value() &&
-                matching_depth >= *far_sheet_distance + kRequiredPastSheet + 1) {
-                return false;  // enough same-color pixels continue beyond the projected sheet edge
-            }
         }
         // A run reaching the far image border has no in-frame stopping point. It is usable only
         // because the caller separately verified the opposite sheet edge in the original pixels.
-        if (reaches_opposite_frame || matching_depth < kMinimumInwardBand) {
-            return false;
+        if (reaches_opposite_frame && matching_depth >= kMinimumInwardBand) {
+            return InwardColorEvidence::Backing;
         }
-        if (!far_sheet_distance.has_value()) {
-            return true;  // without a local projection, this color run cannot prove visible backing
+        if (!far_sheet_edge.has_value()) {
+            return matching_depth >= kMinimumInwardBand ? InwardColorEvidence::Ambiguous
+                                                        : InwardColorEvidence::None;
         }
-        // `matching_depth` is a pixel count, while `far_sheet_distance` identifies the last
-        // paper pixel. Require two complete matching pixels beyond that pixel before treating the
-        // run as backing; a print that stops at the physical edge is still ambiguous.
-        return matching_depth < *far_sheet_distance + kRequiredPastSheet + 1;
+        if (matching_depth < far_sheet_edge->last_paper_pixel + 1) {
+            return InwardColorEvidence::Shallow;
+        }
+        if (matching_depth == far_sheet_edge->last_paper_pixel + 1) {
+            return InwardColorEvidence::None;  // the color ends on the measured white-to-print edge
+        }
+        // A saturated print may begin just after the last white pixel. Treat the processed
+        // contour footprint as a second, conservative boundary: color that clears only the white
+        // transition can still be ink inside the sheet.
+        const int pixels_past_paper = matching_depth - (far_sheet_edge->last_paper_pixel + 1);
+        if (pixels_past_paper < kRequiredPastSheet) {
+            return InwardColorEvidence::None;
+        }
+        const int required_depth =
+            std::max(far_sheet_edge->last_paper_pixel, far_sheet_edge->contour_footprint) +
+            required_past_footprint + 1;
+        if (matching_depth >= required_depth) {
+            return InwardColorEvidence::Backing;
+        }
+        return matching_depth >= kMinimumInwardBand ? InwardColorEvidence::Ambiguous
+                                                    : InwardColorEvidence::None;
     };
-    for (const int direction : {-1, 1}) {
+    std::array<int, 2> ambiguous_runs{};
+    std::array<int, 2> shallow_runs{};
+    const std::array<int, 2> directions{-1, 1};
+    for (std::size_t side = 0; side < directions.size(); ++side) {
+        const int direction = directions[side];
         int matching_run = 0;
-        bool has_ambiguous_inward_band = false;
+        int confirmed_backing_run = 0;
+        int ambiguous_inward_run = 0;
+        int shallow_inward_run = 0;
         for (int distance = 1; distance <= kMaximumExtension; ++distance) {
             const int tangent = direction < 0 ? first - distance : last + distance;
             if (tangent < 2 || tangent >= span - 2) {
@@ -297,18 +326,40 @@ bool saturatedSurfaceContinuesBeyondSpan(const cv::Mat& hsv,
                 break;
             }
             ++matching_run;
-            if (inwardColorStopsAtSheet(tangent)) {
-                has_ambiguous_inward_band = true;
-                break;
+            switch (inwardColorEvidenceAt(tangent)) {
+                case InwardColorEvidence::Backing:
+                    ++confirmed_backing_run;
+                    ambiguous_inward_run = 0;
+                    shallow_inward_run = 0;
+                    break;
+                case InwardColorEvidence::Ambiguous:
+                    ++ambiguous_inward_run;
+                    confirmed_backing_run = 0;
+                    shallow_inward_run = 0;
+                    break;
+                case InwardColorEvidence::Shallow:
+                    ++shallow_inward_run;
+                    confirmed_backing_run = 0;
+                    ambiguous_inward_run = 0;
+                    break;
+                case InwardColorEvidence::None:
+                    confirmed_backing_run = 0;
+                    ambiguous_inward_run = 0;
+                    shallow_inward_run = 0;
+                    break;
             }
         }
-        if (matching_run >= kRequiredRun && !has_ambiguous_inward_band) {
+        if (matching_run >= kRequiredRun && confirmed_backing_run >= kRequiredRun) {
             return true;
         }
+        ambiguous_runs[side] = ambiguous_inward_run;
+        shallow_runs[side] = shallow_inward_run;
     }
-    // A color band that ends at the visible sheet edge is consistent with print. A wider mat can
-    // corroborate a margin when it demonstrably continues beyond that independently visible edge.
-    return false;
+    // A two-pixel mat band can fall short of the projected far edge, and a downscaled footprint
+    // can hide one of two real backing pixels. Accept those weak cases only when the same color
+    // cue appears at both ends; a one-sided printed rule cannot corroborate itself.
+    return (ambiguous_runs[0] >= kRequiredRun && ambiguous_runs[1] >= kRequiredRun) ||
+           (shallow_runs[0] >= kRequiredRun && shallow_runs[1] >= kRequiredRun);
 }
 
 // Is there a real sheet/background transition in the original image, within `band_px` of `edge`,
@@ -403,9 +454,6 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
         for (std::size_t index = 0; index < contour.size(); ++index) {
             const cv::Point& first_point = contour[index];
             const cv::Point& second_point = contour[(index + 1) % contour.size()];
-            if (!isFarSideSegment(first_point, second_point)) {
-                continue;
-            }
             const float first_tangent = static_cast<float>(horizontal ? first_point.y : first_point.x);
             const float second_tangent = static_cast<float>(horizontal ? second_point.y : second_point.x);
             const float first_normal = static_cast<float>(horizontal ? first_point.x : first_point.y);
@@ -485,7 +533,8 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
     // The mask contour can stop inside a printed border. Confirm the far edge again on original
     // pixels along this contact line: paper must continue up to a coherent transition to a
     // non-paper surface near the full source footprint of the local opposite-side intersection.
-    const auto originalFarSheetDistanceAt = [&](const int tangent) -> std::optional<int> {
+    const auto originalFarSheetDistanceAt =
+        [&](const int tangent) -> std::optional<FarSheetEdgeEstimate> {
         if (hsv == nullptr || hsv->empty()) {
             return std::nullopt;
         }
@@ -537,7 +586,7 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
         if (best_boundary < 0) {
             return std::nullopt;
         }
-        return best_boundary - 1;  // last original-resolution paper pixel
+        return FarSheetEdgeEstimate{best_boundary - 1, *contour_far_edge};
     };
     const int band = std::clamp(
         static_cast<int>(std::lround(static_cast<double>(band_px) * scale_normal)), 1, limit - 1);
@@ -551,26 +600,55 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
     // cut shows nothing: the sheet fills the band, so every line reads flat paper.
     constexpr int kLines = 9;
     std::array<int, kLines> offsets{};
-    std::array<std::optional<int>, kLines> verified_far_edges{};
-    std::vector<std::pair<int, int>> verified_far_edge_samples;
+    std::array<std::optional<FarSheetEdgeEstimate>, kLines> verified_far_edges{};
+    std::vector<std::pair<int, FarSheetEdgeEstimate>> verified_far_edge_samples;
     for (int line = 0; line < kLines; ++line) {
         const int offset = first + (last - first) * line / std::max(1, kLines - 1);
         offsets[static_cast<std::size_t>(line)] = offset;
         verified_far_edges[static_cast<std::size_t>(line)] = originalFarSheetDistanceAt(offset);
-        if (verified_far_edges[static_cast<std::size_t>(line)].has_value() &&
-            (verified_far_edge_samples.empty() || verified_far_edge_samples.back().first != offset)) {
-            verified_far_edge_samples.emplace_back(
-                offset, *verified_far_edges[static_cast<std::size_t>(line)]);
+        if (verified_far_edges[static_cast<std::size_t>(line)].has_value()) {
+            verified_far_edge_samples.emplace_back(offset, *verified_far_edges[static_cast<std::size_t>(line)]);
         }
     }
-    const auto projectVerifiedFarSheetDistanceAt = [&](const int tangent) -> std::optional<int> {
+    constexpr int kMaximumSupportGap = 24;
+    for (const int direction : {-1, 1}) {
+        const int endpoint = direction < 0 ? first : last;
+        const std::size_t endpoint_sample = direction < 0 ? 0U : static_cast<std::size_t>(kLines - 1);
+        if (verified_far_edges[endpoint_sample].has_value()) {
+            continue;
+        }
+        for (int gap = 1; gap <= kMaximumSupportGap; ++gap) {
+            const int tangent = endpoint - direction * gap;
+            if (tangent <= first || tangent >= last) {
+                break;
+            }
+            const std::optional<FarSheetEdgeEstimate> edge_sample = originalFarSheetDistanceAt(tangent);
+            if (edge_sample.has_value()) {
+                verified_far_edge_samples.emplace_back(tangent, *edge_sample);
+                break;
+            }
+        }
+    }
+    std::sort(verified_far_edge_samples.begin(), verified_far_edge_samples.end(),
+              [](const auto& first_sample, const auto& second_sample) {
+                  return first_sample.first < second_sample.first;
+              });
+    verified_far_edge_samples.erase(
+        std::unique(verified_far_edge_samples.begin(), verified_far_edge_samples.end(),
+                    [](const auto& first_sample, const auto& second_sample) {
+                        return first_sample.first == second_sample.first;
+                    }),
+        verified_far_edge_samples.end());
+    const auto projectVerifiedFarSheetDistanceAt =
+        [&](const int tangent) -> std::optional<FarSheetEdgeEstimate> {
         if (verified_far_edge_samples.empty()) {
             return std::nullopt;
         }
-        constexpr int kMaximumSupportGap = 24;
         const auto upper = std::lower_bound(
             verified_far_edge_samples.begin(), verified_far_edge_samples.end(), tangent,
-            [](const std::pair<int, int>& sample, const int value) { return sample.first < value; });
+            [](const std::pair<int, FarSheetEdgeEstimate>& sample, const int value) {
+                return sample.first < value;
+            });
         std::size_t nearest = upper == verified_far_edge_samples.end()
                                   ? verified_far_edge_samples.size() - 1
                                   : static_cast<std::size_t>(upper - verified_far_edge_samples.begin());
@@ -602,13 +680,22 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
             return std::nullopt;
         }
         const double fraction = static_cast<double>(tangent - first_sample_value.first) / tangent_delta;
-        const double projected = static_cast<double>(first_sample_value.second) +
-                                 fraction * static_cast<double>(second_sample_value.second -
-                                                               first_sample_value.second);
-        if (projected < 0.0 || projected >= static_cast<double>(limit)) {
+        const auto interpolate = [&](const int first_distance, const int second_distance) {
+            return static_cast<double>(first_distance) +
+                   fraction * static_cast<double>(second_distance - first_distance);
+        };
+        const double projected_paper =
+            interpolate(first_sample_value.second.last_paper_pixel,
+                        second_sample_value.second.last_paper_pixel);
+        const double projected_footprint =
+            interpolate(first_sample_value.second.contour_footprint,
+                        second_sample_value.second.contour_footprint);
+        if (projected_paper < 0.0 || projected_paper >= static_cast<double>(limit) ||
+            projected_footprint < 0.0 || projected_footprint >= static_cast<double>(limit)) {
             return std::nullopt;
         }
-        return static_cast<int>(std::lround(projected));
+        return FarSheetEdgeEstimate{static_cast<int>(std::lround(projected_paper)),
+                                    static_cast<int>(std::lround(projected_footprint))};
     };
     int lines_with_step = 0;
     for (int line = 0; line < kLines; ++line) {
@@ -667,9 +754,12 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
                         reference = candidate;
                     }
                 }
-                const std::optional<int> original_far_edge = verified_far_edges[static_cast<std::size_t>(line)];
+                const std::optional<FarSheetEdgeEstimate> original_far_edge =
+                    verified_far_edges[static_cast<std::size_t>(line)];
                 corroborated = original_far_edge.has_value() &&
                                saturatedSurfaceContinuesBeyondSpan(*hsv, edge, first, last, reference,
+                                                                   std::max(3, static_cast<int>(
+                                                                                   std::ceil(scale_normal * 3.0))),
                                                                    projectVerifiedFarSheetDistanceAt);
             }
             if (corroborated) {
