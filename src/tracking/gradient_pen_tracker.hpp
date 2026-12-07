@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "tracking/pen_tracker.hpp"
@@ -18,7 +19,7 @@ struct GradientPenTrackerConfig {
     int tip_search_px = 0;
     float min_lk_texture = 20.0F;   // min eigenvalue of the per-pixel gradient tensor
     float max_lk_residual = 0.30F;  // normalized gt energy after convergence
-    float min_axis_coherence = 0.20F;
+    float min_axis_coherence = 0.0F;
     float min_confidence = 0.10F;
     float lambda_image = 1.0F;
     float lambda_motion = 0.02F;
@@ -32,8 +33,12 @@ public:
 
     [[nodiscard]] PenObservation update(const FramePacket& frame, const PaperState& paper) override;
 
+    // External evidence (e.g. the neural line) re-anchors the tracker at the next update().
+    void reseed(Point2f tip_image) { pending_seed_ = tip_image; }
+
 private:
     GradientPenTrackerConfig config_;
+    std::optional<Point2f> pending_seed_;
     bool tracking_ = false;
     bool seeded_ = false;
     Point2f tip_{};

@@ -58,7 +58,7 @@ LkResult lucasKanade(const cv::Mat& prev, const cv::Mat& cur, int levels, int it
         cv::Sobel(t, gx, CV_32F, 1, 0, 3, 1.0 / 8.0);
         cv::Sobel(t, gy, CV_32F, 0, 1, 3, 1.0 / 8.0);
         cv::Mat window;
-        cv::getGaussianKernel(t.rows, t.rows * 0.35, CV_32F).copyTo(window);
+        cv::getGaussianKernel(t.rows, t.rows * 0.12, CV_32F).copyTo(window);
         const cv::Mat w = window * window.t();
         const cv::Mat wgx = gx.mul(w);
         const cv::Mat wgy = gy.mul(w);
@@ -175,8 +175,12 @@ PenObservation GradientPenTracker::update(const FramePacket& frame, const PaperS
     cv::Point2f tip;
     float quality = 1.0F;
     cv::Point2f motion{};
-    const bool seeding = !seeded_ && frame.sequence >= config_.seed_sequence;
-    if (seeding) {
+    if (pending_seed_.has_value()) {
+        seeded_ = true;
+        tracking_ = false;
+        tip = {pending_seed_->x, pending_seed_->y};
+        pending_seed_.reset();
+    } else if (!seeded_ && frame.sequence >= config_.seed_sequence) {
         seeded_ = true;
         tip = {config_.seed_tip_image.x, config_.seed_tip_image.y};
     } else if (tracking_) {

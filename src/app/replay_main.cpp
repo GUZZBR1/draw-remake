@@ -12,6 +12,7 @@
 #include "telemetry/telemetry.hpp"
 #include "tracking/pen_tracker.hpp"
 #include "tracking/gradient_pen_tracker.hpp"
+#include "tracking/hybrid_pen_tracker.hpp"
 #include "tracking/model_pen_tracker.hpp"
 #ifdef DRAWREMAKE_HAS_ONNX
 #include "tracking/onnx_tip_model.hpp"
@@ -39,6 +40,7 @@ void printUsage(const char* program) {
               << "  --model-contact     usa a saída neural contact do modelo ONNX no ContactClassifier\n"
               << "  --stroke-commits DIR  emite 1 evento stroke_commit por bloco de traços e salva o recorte retificado\n"
               << "  --pen-gradient SEQ X Y  Linha B: segue a ponta (pixels) a partir do frame SEQ por gradientes + Lucas-Kanade\n"
+              << "  --hybrid-follow-frames N  com --pen-model + --pen-gradient: frames que a Linha B segue sem âncora neural\n"
               << "  --pen-tip X Y         aquisição assistida da ponta em coordenadas normalizadas\n";
 }
 
@@ -78,6 +80,7 @@ int main(int argc, char** argv) {
     float pen_tip_x = 0.0F;
     float pen_tip_y = 0.0F;
     bool gradient_pen = false;
+    int hybrid_follow_frames = 15;
     std::uint64_t gradient_seed_sequence = 0;
     float gradient_seed_x = 0.0F;
     float gradient_seed_y = 0.0F;
@@ -136,6 +139,8 @@ int main(int argc, char** argv) {
                 gradient_seed_x = std::stof(argv[++i]);
                 gradient_seed_y = std::stof(argv[++i]);
                 gradient_pen = true;
+            } else if (arg == "--hybrid-follow-frames" && i + 1 < argc) {
+                hybrid_follow_frames = parseInt(argv[++i], "--hybrid-follow-frames");
             } else if (arg == "--no-auto-pen") {
                 automatic_pen = false;
             } else if (arg == "--realtime") {
@@ -267,7 +272,11 @@ int main(int argc, char** argv) {
         drawremake::PenObserver* observer = gradient_tracker != nullptr
                                                        ? static_cast<drawremake::PenObserver*>(gradient_tracker.get())
                                                        : pen_tracker.get();
-        if (model_tracker != nullptr) {
+        std::unique_ptr<drawremake::HybridPenTracker> hybrid_tracker;
+        if (model_tracker != nullptr && gradient_tracker != nullptr) {
+            hybrid_tracker = std::make_unique<drawremake::HybridPenTracker>(*model_tracker, *gradient_tracker, hybrid_follow_frames);
+            observer = hybrid_tracker.get();
+        } else if (model_tracker != nullptr) {
             observer = model_tracker.get();
         }
         drawremake::ReplayModules modules{.pen = observer};
