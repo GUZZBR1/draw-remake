@@ -96,32 +96,67 @@ std::optional<Line> fitSide(const FramePacket& frame,
         }
         // A gradient needs kGradientSpan samples after the edge, so the usable offsets are
         // [first, first + profile_size - kGradientSpan].
-        float best_drop = config.min_edge_contrast;
-        float best_distance = static_cast<float>(radius + kGradientSpan + 1);
+        struct GradientPeak {
+            float offset = 0.0F;
+            float strength = 0.0F;
+        };
+        std::array<GradientPeak, 2 * kMaxRadius + 1> peaks{};
+        int peak_count = 0;
+        // Adjacent four-pixel windows overlap the same sharp transition and can report equal
+        // gradients at offsets several pixels apart. Collapse each contiguous response into one
+        // peak so strongest and nearest compare physical transitions, not window alignments.
+        for (int i = 0; i + kGradientSpan < profile_size;) {
+            const float drop = profile[static_cast<std::size_t>(i)] -
+                               profile[static_cast<std::size_t>(i + kGradientSpan)];
+            if (drop <= config.min_edge_contrast) {
+                ++i;
+                continue;
+            }
+            float weighted_offset = 0.0F;
+            float total_weight = 0.0F;
+            float peak_strength = 0.0F;
+            do {
+                const float response = profile[static_cast<std::size_t>(i)] -
+                                       profile[static_cast<std::size_t>(i + kGradientSpan)];
+                if (response <= config.min_edge_contrast) {
+                    break;
+                }
+                const float weight = response - config.min_edge_contrast;
+                const float candidate_offset = static_cast<float>(first + i + kGradientSpan / 2);
+                weighted_offset += candidate_offset * weight;
+                total_weight += weight;
+                peak_strength = std::max(peak_strength, response);
+                ++i;
+            } while (i + kGradientSpan < profile_size);
+            if (total_weight > 0.0F) {
+                peaks[static_cast<std::size_t>(peak_count++)] =
+                    {weighted_offset / total_weight, peak_strength};
+            }
+        }
+
         int best = -1;
-        for (int i = 0; i + kGradientSpan < profile_size; ++i) {
-            const float drop = profile[static_cast<std::size_t>(i)] - profile[static_cast<std::size_t>(i + kGradientSpan)];
-            const float candidate_offset = static_cast<float>(first + i + kGradientSpan / 2);
+        float best_distance = static_cast<float>(radius + kGradientSpan + 1);
+        for (int peak = 0; peak < peak_count; ++peak) {
+            const GradientPeak& candidate = peaks[static_cast<std::size_t>(peak)];
             bool better = false;
             if (preference == EdgeCandidatePreference::Strongest) {
-                better = drop > best_drop;
-            } else if (drop > config.min_edge_contrast) {
-                const float distance = std::abs(candidate_offset);
+                better = best < 0 || candidate.strength > peaks[static_cast<std::size_t>(best)].strength;
+            } else {
+                const float distance = std::abs(candidate.offset);
                 better = distance < best_distance - 1.0e-3F ||
-                         (std::abs(distance - best_distance) <= 1.0e-3F && drop > best_drop);
+                         (std::abs(distance - best_distance) <= 1.0e-3F &&
+                          (best < 0 || candidate.strength > peaks[static_cast<std::size_t>(best)].strength));
             }
             if (better) {
-                best_drop = drop;
-                best_distance = std::abs(candidate_offset);
-                best = i;
+                best = peak;
+                best_distance = std::abs(candidate.offset);
             }
         }
         if (best >= 0) {
             position[static_cast<std::size_t>(count)] = t;
-            // Centre of the gradient span, not its start: the calibrated path relies on
-            // sub-pixel accuracy and biasing every offset by half the span shifted every refined
-            // corner by ~3 px.
-            offset[static_cast<std::size_t>(count)] = static_cast<float>(first + best + kGradientSpan / 2);
+            // Use the response-weighted center of the consolidated peak. Unlike choosing one
+            // window, this is stable when a sharp transition straddles adjacent samples.
+            offset[static_cast<std::size_t>(count)] = peaks[static_cast<std::size_t>(best)].offset;
             ++count;
         }
     }
@@ -338,23 +373,26 @@ std::optional<Line> fitValidatedSide(const FramePacket& frame,
     }
 
     // Both lines can have paper on one side and dark pixels on the other: the physical edge may
-    // have a dark desk strip with a bright object beyond it, while a printed rule has paper beyond
-    // the ink. When those ambiguous fits are distinct, choosing the nearer one moves the calibrated
-    // prior onto print. Withhold the whole quad until one candidate has unambiguous background, or
-    // an ambiguous nearest fit remains within the prior's inlier tolerance without a distinct
-    // strong candidate disagreeing with it.
+    // have a dark desk strip with a bright object farther outside, while a printed rule has paper
+    // beyond the ink. Distinct ambiguous fits must not move the calibrated prior onto print. If
+    // strongest and nearest agree on one consolidated gradient peak, though, they are one edge
+    // measurement; overlapping windows around that edge must not turn it into a false conflict.
     if (nearest_usable && nearest_validation.separates) {
         const float distinct_line_px = std::max(1.0F, config.inlier_distance_px);
         const bool nearest_is_distinct_from_prior =
             lineDisplacement(a, b, *nearest) > distinct_line_px;
-        const bool fits_disagree = strongest_usable && strongest_validation.separates &&
-                                   lineSeparation(*strongest, *nearest) > distinct_line_px;
-        if (fits_disagree ||
-            (!nearest_validation.has_unambiguous_background && nearest_is_distinct_from_prior)) {
+        const bool candidates_disagree = strongest_usable && strongest_validation.separates &&
+                                         lineSeparation(*strongest, *nearest) > distinct_line_px;
+        const bool candidates_agree_on_ambiguous_edge = strongest_usable &&
+                                                        strongest_validation.separates &&
+                                                        !candidates_disagree;
+        if (candidates_disagree ||
+            (!nearest_validation.has_unambiguous_background && nearest_is_distinct_from_prior &&
+             !candidates_agree_on_ambiguous_edge)) {
             unresolved_ambiguity = true;
             return std::nullopt;
         }
-        if (!nearest_is_distinct_from_prior) {
+        if (!nearest_is_distinct_from_prior || candidates_agree_on_ambiguous_edge) {
             support = nearest_support;
             return nearest;
         }

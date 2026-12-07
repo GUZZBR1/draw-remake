@@ -224,12 +224,38 @@ bool saturatedSurfaceContinuesBeyondSpan(const cv::Mat& hsv,
     const int height = hsv.rows;
     const int span = (edge == 0 || edge == 2) ? height : width;
     // Closing can erase a narrow mat margin. Look immediately beyond each end of the contour's
-    // contact span so a short but continuous backing run remains independent evidence. A saturated
-    // printed strip is bounded by the sheet and therefore has no matching run outside that span.
+    // contact span so a short but continuous backing run remains independent evidence. A printed
+    // frame can also extend beyond the low-chroma contour, though, so reject this evidence when
+    // matching color continues inward as a band along the frame edge.
     constexpr int kMaximumExtension = 24;
     constexpr int kRequiredRun = 2;
+    constexpr int kAmbiguousInwardBand = 3;
+    constexpr int kMinimumFarMargin = 8;
+    const auto hasBoundedInwardColorBand = [&](const int tangent) {
+        const int inward_limit = (edge == 0 || edge == 2) ? width : height;
+        int matching_depth = 0;
+        for (int depth = 0; depth < inward_limit; ++depth) {
+            int x = 0;
+            int y = 0;
+            switch (edge) {
+                case 0: x = depth; y = tangent; break;
+                case 1: x = tangent; y = depth; break;
+                case 2: x = width - 1 - depth; y = tangent; break;
+                default: x = tangent; y = height - 1 - depth; break;
+            }
+            if (!similarSaturatedSurface(reference, hsv.at<cv::Vec3b>(y, x))) {
+                return matching_depth >= kAmbiguousInwardBand &&
+                       matching_depth < inward_limit - kMinimumFarMargin;
+            }
+            ++matching_depth;
+        }
+        // Color that reaches the opposite frame border is consistent with a continuous backing
+        // surface. A color run that ends well before it can be a printed band bounded by the page.
+        return false;
+    };
     for (const int direction : {-1, 1}) {
         int matching_run = 0;
+        bool has_ambiguous_inward_band = false;
         for (int distance = 1; distance <= kMaximumExtension; ++distance) {
             const int tangent = direction < 0 ? first - distance : last + distance;
             if (tangent < 2 || tangent >= span - 2) {
@@ -254,11 +280,15 @@ bool saturatedSurfaceContinuesBeyondSpan(const cv::Mat& hsv,
                 break;
             }
             ++matching_run;
-            if (matching_run >= kRequiredRun) {
-                return true;
-            }
+            has_ambiguous_inward_band =
+                has_ambiguous_inward_band || hasBoundedInwardColorBand(tangent);
+        }
+        if (matching_run >= kRequiredRun && !has_ambiguous_inward_band) {
+            return true;
         }
     }
+    // A multi-pixel inward band is consistent with colored print on the cropped sheet, so that
+    // extension cannot prove a backing margin. Thin backing runs remain useful.
     return false;
 }
 
