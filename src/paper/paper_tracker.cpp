@@ -348,6 +348,9 @@ bool saturatedSurfaceContinuesBeyondSpan(const cv::Mat& hsv,
                     shallow_inward_run = 0;
                     break;
             }
+            if (confirmed_backing_run >= kRequiredRun) {
+                return true;  // later tapering cannot erase three already verified backing lines
+            }
         }
         if (matching_run >= kRequiredRun && confirmed_backing_run >= kRequiredRun) {
             return true;
