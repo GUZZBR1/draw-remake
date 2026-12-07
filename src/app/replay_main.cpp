@@ -40,6 +40,7 @@ void printUsage(const char* program) {
               << "  --pen-min-score S   score mínimo para declarar a ponta visível\n"
               << "  --model-contact     usa a saída neural contact do modelo ONNX no ContactClassifier\n"
               << "  --stroke-commits DIR  emite 1 evento stroke_commit por bloco de traços e salva o recorte retificado\n"
+              << "  --commit-settle-ms N  tempo de espera sem toque/caneta antes de emitir commit (padrão: 600)\n"
               << "  --pen-gradient SEQ X Y  Linha B: segue a ponta (pixels) a partir do frame SEQ por gradientes + Lucas-Kanade\n"
               << "  --hybrid-follow-frames N  com --pen-model + --pen-gradient: frames que a Linha B segue sem âncora neural\n"
               << "  --ink-persistence     Linha C: confirma tinta persistente depois que a ponta sai da região\n"
@@ -62,6 +63,7 @@ int main(int argc, char** argv) {
     std::string output_path;
     std::string render_debug_path;
     std::string stroke_commits_dir;
+    int commit_settle_ms = 600;
     int max_frames = 0;
     int synthetic_frames = 120;
     bool realtime = false;
@@ -102,6 +104,8 @@ int main(int argc, char** argv) {
                 render_debug_path = argv[++i];
             } else if (arg == "--stroke-commits" && i + 1 < argc) {
                 stroke_commits_dir = argv[++i];
+            } else if (arg == "--commit-settle-ms" && i + 1 < argc) {
+                commit_settle_ms = parseInt(argv[++i], "--commit-settle-ms");
             } else if (arg == "--frames" && i + 1 < argc) {
                 max_frames = parseInt(argv[++i], "--frames");
             } else if (arg == "--synthetic-frames" && i + 1 < argc) {
@@ -310,7 +314,8 @@ int main(int argc, char** argv) {
         if (ink_persistence) {
             modules.ink_verifier = &ink_verifier;
         }
-        drawremake::StrokeCommitTrigger commit_trigger;
+        drawremake::StrokeCommitTrigger commit_trigger(drawremake::StrokeCommitConfig{
+            .settle_duration_ns = static_cast<std::int64_t>(commit_settle_ms) * 1'000'000LL});
         if (!stroke_commits_dir.empty() && modules.ink != nullptr) {
             std::filesystem::create_directories(stroke_commits_dir);
             modules.commit_trigger = &commit_trigger;
