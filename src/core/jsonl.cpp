@@ -82,6 +82,20 @@ void JsonlWriter::writeContactAssessment(const ContactAssessment& assessment) {
     writeRawLine(line.str());
 }
 
+void JsonlWriter::writeInkPersistence(const InkPersistenceResult& r) {
+    std::ostringstream line;
+    line << std::fixed << std::setprecision(6);
+    line << "{\"type\":\"ink_persistence\",\"first_sequence\":" << r.first_sequence << ",\"sequence\":" << r.sequence << ",\"timestamp_ns\":" << r.timestamp_ns
+         << ",\"bbox_normalized\":[" << static_cast<double>(r.bbox_normalized.x1) << ','
+         << static_cast<double>(r.bbox_normalized.y1) << ',' << static_cast<double>(r.bbox_normalized.x2) << ','
+         << static_cast<double>(r.bbox_normalized.y2) << "],\"samples\":" << r.samples
+         << ",\"on_path_darkening\":" << static_cast<double>(r.on_path_darkening)
+         << ",\"off_path_darkening\":" << static_cast<double>(r.off_path_darkening)
+         << ",\"on_path_dark_fraction\":" << static_cast<double>(r.on_path_dark_fraction)
+         << ",\"confirmed\":" << (r.confirmed ? "true" : "false") << "}\n";
+    writeRawLine(line.str());
+}
+
 void JsonlWriter::writeStrokeCommit(const StrokeCommitEvent& commit, std::string_view crop_path) {
     std::ostringstream line;
     line << std::fixed << std::setprecision(6);

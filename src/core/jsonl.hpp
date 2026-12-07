@@ -7,6 +7,7 @@
 #include "paper/paper_tracker.hpp"
 #include "tracking/pen_tracker.hpp"
 #include "contact/contact_classifier.hpp"
+#include "ink/ink_persistence_verifier.hpp"
 #include "ink/stroke_commit_trigger.hpp"
 #include "ink/ink_engine.hpp"
 
@@ -20,6 +21,7 @@ public:
     void writePenObservation(const PenObservation& observation);
     void writeContactAssessment(const ContactAssessment& assessment);
     void writeInkEvent(const InkEvent& event);
+    void writeInkPersistence(const InkPersistenceResult& result);
     void writeStrokeCommit(const StrokeCommitEvent& commit, std::string_view crop_path);
     void writeRawLine(std::string_view line);
 

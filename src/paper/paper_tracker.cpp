@@ -13,6 +13,10 @@
 namespace drawremake {
 namespace {
 
+// Bright, low-chroma pixels keep white paper separate from skin and wood in color frames.
+constexpr int kPaperSaturationMax = 40;
+constexpr int kPaperValueMin = 145;
+
 struct Detection {
     Quad corners{};
     double area_fraction = 0.0;
@@ -481,29 +485,44 @@ Detection detectPaper(const FramePacket& frame,
         cv::cvtColor(view, gray, cv::COLOR_RGB2GRAY);
     }
 
-    double min_intensity = 0.0;
-    double max_intensity = 0.0;
-    cv::minMaxLoc(gray, &min_intensity, &max_intensity);
-    if (max_intensity - min_intensity < 20.0) {
-        return result;
-    }
-
     double scale = 1.0;
     cv::Mat processing = gray;
+    cv::Mat processing_color;
     if (config.detection_width > 0 && gray.cols > config.detection_width) {
         scale = static_cast<double>(config.detection_width) / static_cast<double>(gray.cols);
         const int resized_height = std::max(1, static_cast<int>(std::lround(static_cast<double>(gray.rows) * scale)));
         cv::resize(gray, processing, cv::Size(config.detection_width, resized_height), 0.0, 0.0, cv::INTER_AREA);
+        if (frame.format != PixelFormat::Gray8) {
+            cv::resize(view, processing_color, processing.size(), 0.0, 0.0, cv::INTER_AREA);
+        }
+    } else if (frame.format != PixelFormat::Gray8) {
+        processing_color = view;
     }
 
-    cv::Mat blurred;
-    cv::GaussianBlur(processing, blurred, cv::Size(5, 5), 0.0);
     cv::Mat mask;
-    const double foreground_threshold =
-        cv::threshold(blurred, mask, 0.0, 255.0, cv::THRESH_BINARY + cv::THRESH_OTSU);
+    double foreground_threshold = static_cast<double>(kPaperValueMin);
+    if (frame.format == PixelFormat::Gray8) {
+        double min_intensity = 0.0;
+        double max_intensity = 0.0;
+        cv::minMaxLoc(processing, &min_intensity, &max_intensity);
+        if (max_intensity - min_intensity < 20.0) {
+            return result;
+        }
+        cv::Mat blurred;
+        cv::GaussianBlur(processing, blurred, cv::Size(5, 5), 0.0);
+        foreground_threshold =
+            cv::threshold(blurred, mask, 0.0, 255.0, cv::THRESH_BINARY + cv::THRESH_OTSU);
+    } else {
+        cv::Mat hsv;
+        cv::cvtColor(processing_color, hsv,
+                     frame.format == PixelFormat::Bgr8 ? cv::COLOR_BGR2HSV : cv::COLOR_RGB2HSV);
+        cv::inRange(hsv, cv::Scalar(0, 0, kPaperValueMin),
+                    cv::Scalar(179, kPaperSaturationMax, 255), mask);
+    }
 
     const cv::Mat kernel = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 3));
-    cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, kernel);
+    cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, kernel, cv::Point(-1, -1),
+                     frame.format == PixelFormat::Gray8 ? 1 : 2);
     cv::morphologyEx(mask, mask, cv::MORPH_OPEN, kernel);
 
     std::vector<std::vector<cv::Point>> contours;
@@ -558,15 +577,16 @@ Detection detectPaper(const FramePacket& frame,
     }
 
     bool rectangle_fallback = false;
-    if (best_corners.empty()) {
+    if (best_corners.empty() && frame.format == PixelFormat::Gray8) {
         const std::vector<cv::Point>* fallback_source = nullptr;
         double fallback_area = 0.0;
         double fallback_solidity = 0.0;
-        best_corners = largestContourRectangle(contours, minimum_area, fallback_area, fallback_solidity, fallback_source);
+        best_corners = largestContourRectangle(contours, minimum_area, fallback_area, fallback_solidity,
+                                               fallback_source);
         // Same criterion as the quad path: the frame itself must never become the sheet.
         if (fallback_source != nullptr &&
             coincidesWithFrameBorder(*fallback_source, processing.cols, processing.rows, config, gray,
-                                 foreground_threshold)) {
+                                     foreground_threshold)) {
             best_corners.clear();
         }
         best_area = fallback_area;

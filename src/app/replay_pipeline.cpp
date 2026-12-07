@@ -169,6 +169,13 @@ ReplaySummary runReplay(FrameSource& source,
                 output.writeStrokeCommit(*commit, modules.commit_crop ? modules.commit_crop(*commit, snapshot) : "");
             }
         }
+        if (modules.ink_verifier != nullptr) {
+            for (const auto& persistence : modules.ink_verifier->update(*frame, state, snapshot.pen)) {
+                ++summary.ink_persistence_checks;
+                summary.ink_persistence_confirmed += persistence.confirmed ? 1U : 0U;
+                output.writeInkPersistence(persistence);
+            }
+        }
         if (modules.frame_observer) {
             const auto render_measurement = telemetry.measure(Stage::Render);
             modules.frame_observer(snapshot);
