@@ -77,4 +77,31 @@ TEST(ModelPenTrackerTest, NoPaperMeansNoInference) {
     EXPECT_TRUE(model.regions.empty());
 }
 
+TEST(ModelPenTrackerTest, TwoStageUsesNative128RoiModelAndFallsBackToGlobal) {
+    ScriptedModel global_model;
+    ScriptedModel roi_model;
+    global_model.peaks = {{{300, 250}, 0.9F}, {{315, 255}, 0.85F}};
+    roi_model.peaks = {{{305, 252}, 0.92F}, {{305, 252}, 0.10F}};
+    ModelPenTracker tracker(global_model, ModelPenTrackerConfig{}, &roi_model);
+
+    // Frame 0: global acquisition
+    EXPECT_EQ(tracker.update(frameAt(0), paper()).status, PenTrackingState::Acquiring);
+    EXPECT_EQ(global_model.regions.size(), 1U);
+    EXPECT_TRUE(roi_model.regions.empty());
+
+    // Frame 1: native 128x128 ROI model tracks without calling global model
+    const auto tracked = tracker.update(frameAt(1), paper());
+    EXPECT_EQ(tracked.status, PenTrackingState::Tracking);
+    EXPECT_EQ(roi_model.regions.size(), 1U);
+    EXPECT_EQ(roi_model.regions[0].width, 128);
+    EXPECT_EQ(roi_model.regions[0].height, 128);
+    EXPECT_EQ(global_model.regions.size(), 1U);
+
+    // Frame 2: ROI miss falls back to global model
+    const auto recovered = tracker.update(frameAt(2), paper());
+    EXPECT_EQ(recovered.status, PenTrackingState::Tracking);
+    EXPECT_EQ(roi_model.regions.size(), 2U);
+    EXPECT_EQ(global_model.regions.size(), 2U);
+}
+
 }  // namespace

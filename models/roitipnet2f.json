@@ -1,0 +1,64 @@
+{
+ "model_sha256": "39c356e2754ae713f760d911b8367e6a56d0363c997963971353014f84a94686",
+ "arch": "roi2f",
+ "parameters": 29571,
+ "iterations": 4000,
+ "detection_score": 0.5,
+ "initial_checkpoint_sha256": null,
+ "initial_checkpoint_provenance_status": "none",
+ "trained_clips": [
+  "WIN_20261205_19_22_38_Pro.mp4",
+  "WIN_20261205_21_38_14_Pro.mp4",
+  "pau_bic_phone.webm",
+  "pencil_spirograph.webm",
+  "peter_minuscule.webm"
+ ],
+ "holdout_clips": [
+  "WIN_20261205_21_05_33_Pro.mp4"
+ ],
+ "trained_video_sha256": [
+  "2e0f19d36d8cfc1ac1886f235875f52a82ec51b8294c8f1142a9718576cd6fb9",
+  "35c684b1743634e242ca791f1ee172827a4ef84bdefb051b5970e99bcd50c207",
+  "6c247a7bbf61113a4b7753d44cbe69c6f10da6562e75ef7eaf718257203c2028",
+  "aff72a1ebafff04a86917fc79662322abddec4df026c8ea8faa9c8f4dd9843ab",
+  "c3f2d85b62705463329ffbe8e2fd1a8ed3e468fca22ed5fcb89c36de76f69811"
+ ],
+ "trained_annotations_sha256": [
+  "41f916a6cafc6cb593f745627aff002d6c04630440bacc301306a3f272e0fde7",
+  "679532c34bbb9be09c27e6459906330a61dc8b98f8f15a425fdb6da522a50858",
+  "7a6b1e33501814fbcb76c2b3204e089cf48cffbbfe693b6b69acbdad29b32ab3",
+  "c40878dd5740b9dbc561f89349a3ceff2d2feb62d97d20d7f9cb8dee62da9f03",
+  "d3661b5e3c902647ab9889d5ff3a37a031e74c3eac378e391c1e5a1047dcc005"
+ ],
+ "annotations_sha256": {
+  "WIN_20261205_19_22_38_Pro.mp4": "7a6b1e33501814fbcb76c2b3204e089cf48cffbbfe693b6b69acbdad29b32ab3",
+  "WIN_20261205_21_05_33_Pro.mp4": "a18e105bdd6557504e8e374402ca99ccdfe19838c740cb0d877e11cc69e481e9",
+  "WIN_20261205_21_38_14_Pro.mp4": "679532c34bbb9be09c27e6459906330a61dc8b98f8f15a425fdb6da522a50858",
+  "pau_bic_phone.webm": "d3661b5e3c902647ab9889d5ff3a37a031e74c3eac378e391c1e5a1047dcc005",
+  "pencil_spirograph.webm": "41f916a6cafc6cb593f745627aff002d6c04630440bacc301306a3f272e0fde7",
+  "peter_minuscule.webm": "c40878dd5740b9dbc561f89349a3ceff2d2feb62d97d20d7f9cb8dee62da9f03"
+ },
+ "smoke_input_shapes": {
+  "image": [
+   1,
+   6,
+   128,
+   128
+  ]
+ },
+ "metrics": {
+  "WIN_20261205_21_05_33_Pro.mp4:test": {
+   "visible": 61,
+   "hidden": 17,
+   "usable_within_15px": 51,
+   "usable_recall": 0.8361,
+   "median_px": 7.41,
+   "contact": {
+    "tp": 8,
+    "fn": 9,
+    "fp": 2,
+    "tn": 42
+   }
+  }
+ }
+}
