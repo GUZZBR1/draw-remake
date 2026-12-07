@@ -60,5 +60,25 @@
     "tn": 42
    }
   }
+ },
+ "promotion_status": "not_validated",
+ "promotion_note": "usable_within_15px=51/61 em metrics mede o ROI isolado; no caminho implantado (ModelPenTracker global+ROI, replay sequencial) o holdout dá 34/61 e 8/17 falsos visiveis. Trainer roi2f (pares t-1,t) nao esta no repositorio: artefato nao reproduzivel.",
+ "sequential_replay_metrics": {
+  "WIN_20261205_21_05_33_Pro.mp4:test": {
+   "command": "drawremake_replay --pen-model models/tipnet.onnx --pen-roi-model models/roitipnet2f.onnx",
+   "visible": 61,
+   "reported_when_visible": 56,
+   "usable_within_15px": 34,
+   "hidden": 17,
+   "false_visible_when_hidden": 8,
+   "median_px": 8.98,
+   "p90_px": 188.58,
+   "contact": {
+    "tp": 0,
+    "fn": 18,
+    "fp": 0,
+    "tn": 52
+   }
+  }
  }
 }

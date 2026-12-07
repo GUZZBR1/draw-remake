@@ -13,6 +13,9 @@ class ScriptedModel : public TipModel {
 public:
     std::deque<TipPeak> peaks;
     std::vector<TipRegion> regions;
+    int resets = 0;
+
+    void reset() override { ++resets; }
 
     std::optional<TipPeak> locate(const FramePacket&, const TipRegion& region) override {
         regions.push_back(region);
@@ -105,3 +108,17 @@ TEST(ModelPenTrackerTest, TwoStageUsesNative128RoiModelAndFallsBackToGlobal) {
 }
 
 }  // namespace
+
+TEST(ModelPenTrackerTest, LossResetsTemporalHistoryOfRoiModel) {
+    ScriptedModel global_model;
+    ScriptedModel roi_model;
+    global_model.peaks = {{{300, 250}, 0.9F}};
+    roi_model.peaks = {{{305, 252}, 0.10F}};
+    ModelPenTracker tracker(global_model, ModelPenTrackerConfig{}, &roi_model);
+
+    (void)tracker.update(frameAt(0), paper());
+    EXPECT_EQ(roi_model.resets, 0);
+    // ROI misses and the global model has nothing: tracker is lost, ROI history must be dropped.
+    EXPECT_FALSE(tracker.update(frameAt(1), paper()).tip_visible);
+    EXPECT_EQ(roi_model.resets, 1);
+}

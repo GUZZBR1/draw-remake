@@ -49,6 +49,10 @@ OnnxTipModel::OnnxTipModel(const std::string& path, const int threads) : impl_(s
 
 OnnxTipModel::~OnnxTipModel() = default;
 
+void OnnxTipModel::reset() {
+    impl_->prev_frame.release();
+}
+
 std::optional<TipPeak> OnnxTipModel::locate(const FramePacket& frame, const TipRegion& region) {
     if (!frame.isValid() || frame.format == PixelFormat::Gray8) {
         return std::nullopt;

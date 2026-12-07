@@ -27,6 +27,9 @@ public:
     virtual ~TipModel() = default;
     // Strongest writing-tip response inside the region; nullopt when it cannot be evaluated.
     [[nodiscard]] virtual std::optional<TipPeak> locate(const FramePacket& frame, const TipRegion& region) = 0;
+    // Drops temporal state (e.g. the previous frame of a two-frame model). Called when the tracker
+    // stops invoking the model, so a later call never pairs the current frame with a pre-gap one.
+    virtual void reset() {}
 };
 
 struct ModelPenTrackerConfig {
@@ -52,6 +55,8 @@ private:
     ModelPenTrackerConfig config_;
     TipModel* roi_model_ = nullptr;
     std::optional<Point2f> last_tip_;
+
+    void loseTip();
 };
 
 }  // namespace drawremake

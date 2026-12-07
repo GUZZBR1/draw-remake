@@ -31,12 +31,19 @@ TipRegion paperRegion(const FramePacket& frame, const PaperState& paper, int mar
 
 }  // namespace
 
+void ModelPenTracker::loseTip() {
+    last_tip_.reset();
+    if (roi_model_ != nullptr) {
+        roi_model_->reset();
+    }
+}
+
 PenObservation ModelPenTracker::update(const FramePacket& frame, const PaperState& paper) {
     PenObservation observation;
     observation.sequence = frame.sequence;
     observation.timestamp_ns = frame.timestamp_ns;
     if (!frame.isValid() || !paper.image_to_normalized.has_value()) {
-        last_tip_.reset();
+        loseTip();
         return observation;
     }
 
@@ -56,7 +63,7 @@ PenObservation ModelPenTracker::update(const FramePacket& frame, const PaperStat
     }
     if (!peak.has_value() || peak->score < config_.min_score) {
         observation.confidence = peak.has_value() ? peak->score : 0.0F;
-        last_tip_.reset();
+        loseTip();
         return observation;
     }
 

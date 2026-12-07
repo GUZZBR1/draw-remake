@@ -14,6 +14,7 @@ public:
     ~OnnxTipModel() override;
 
     [[nodiscard]] std::optional<TipPeak> locate(const FramePacket& frame, const TipRegion& region) override;
+    void reset() override;
 
 private:
     struct Impl;
