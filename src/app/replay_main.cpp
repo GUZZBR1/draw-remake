@@ -36,6 +36,7 @@ void printUsage(const char* program) {
               << "  --paper-corners X1 Y1 .. X4 Y4        cantos fixos normalizados (TL TR BR BL)\n"
               << "  --track-paper-corners X1 Y1 .. X4 Y4  calibra os cantos e acompanha as bordas\n"
               << "  --pen-model PATH    rastreia a ponta com o modelo ONNX\n"
+              << "  --pen-roi-model PATH  segundo estágio ROI nativa 128x128 (RoiTipNet)\n"
               << "  --pen-min-score S   score mínimo para declarar a ponta visível\n"
               << "  --model-contact     usa a saída neural contact do modelo ONNX no ContactClassifier\n"
               << "  --stroke-commits DIR  emite 1 evento stroke_commit por bloco de traços e salva o recorte retificado\n"
@@ -72,6 +73,7 @@ int main(int argc, char** argv) {
     bool model_contact = false;
     bool track_pen = false;
     std::string model_path;
+    std::string roi_model_path;
     float model_min_score = drawremake::ModelPenTrackerConfig{}.min_score;
     bool assisted_pen_tip = false;
     bool automatic_pen = true;
@@ -116,6 +118,8 @@ int main(int argc, char** argv) {
                 visual_contact = true;
             } else if (arg == "--pen-model" && i + 1 < argc) {
                 model_path = argv[++i];
+            } else if (arg == "--pen-roi-model" && i + 1 < argc) {
+                roi_model_path = argv[++i];
                 track_pen = true;
             } else if (arg == "--pen-min-score" && i + 1 < argc) {
                 model_min_score = std::stof(argv[++i]);
@@ -220,14 +224,20 @@ int main(int argc, char** argv) {
         std::unique_ptr<drawremake::PenObserver> model_tracker;
 #ifdef DRAWREMAKE_HAS_ONNX
         std::unique_ptr<drawremake::OnnxTipModel> tip_model;
+        std::unique_ptr<drawremake::OnnxTipModel> roi_tip_model;
         if (!model_path.empty()) {
             tip_model = std::make_unique<drawremake::OnnxTipModel>(model_path);
+            if (!roi_model_path.empty()) {
+                roi_tip_model = std::make_unique<drawremake::OnnxTipModel>(roi_model_path);
+            }
             model_tracker = std::make_unique<drawremake::ModelPenTracker>(
-                *tip_model, drawremake::ModelPenTrackerConfig{.min_score = model_min_score});
+                *tip_model, drawremake::ModelPenTrackerConfig{.min_score = model_min_score}, roi_tip_model.get());
+        } else if (!roi_model_path.empty()) {
+            throw std::runtime_error("--pen-roi-model requer --pen-model para aquisição global");
         }
 #else
         (void)model_min_score;
-        if (!model_path.empty()) {
+        if (!model_path.empty() || !roi_model_path.empty()) {
             throw std::runtime_error("--pen-model requer build com DRAWREMAKE_ONNXRUNTIME_ROOT");
         }
 #endif

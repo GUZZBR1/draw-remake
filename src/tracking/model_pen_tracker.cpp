@@ -42,10 +42,14 @@ PenObservation ModelPenTracker::update(const FramePacket& frame, const PaperStat
 
     std::optional<TipPeak> peak;
     if (last_tip_.has_value()) {
-        const int half = config_.roi_size_px / 2;
-        const int x = static_cast<int>(std::lround(last_tip_->x));
-        const int y = static_cast<int>(std::lround(last_tip_->y));
-        peak = model_.locate(frame, clip(x - half, y - half, x + half, y + half, frame));
+        const int roi_size = roi_model_ != nullptr ? config_.roi_model_size_px : config_.roi_size_px;
+        const int half = roi_size / 2;
+        const int x0 = std::clamp(static_cast<int>(std::lround(last_tip_->x)) - half, 0,
+                                  std::max(0, frame.width - roi_size));
+        const int y0 = std::clamp(static_cast<int>(std::lround(last_tip_->y)) - half, 0,
+                                  std::max(0, frame.height - roi_size));
+        TipModel& local_model = roi_model_ != nullptr ? *roi_model_ : model_;
+        peak = local_model.locate(frame, clip(x0, y0, x0 + roi_size, y0 + roi_size, frame));
     }
     if (!peak.has_value() || peak->score < config_.min_score) {
         peak = model_.locate(frame, paperRegion(frame, paper, config_.paper_margin_px));

@@ -14,6 +14,7 @@ namespace {
 // Must match tools/train/dataset.py.
 constexpr int kStride = 4;
 constexpr int kDownscale = 2;
+constexpr int kRoiNativeSize = 128;
 
 }  // namespace
 
@@ -50,24 +51,32 @@ std::optional<TipPeak> OnnxTipModel::locate(const FramePacket& frame, const TipR
     }
     const cv::Mat view(frame.height, frame.width, CV_8UC3, const_cast<std::byte*>(frame.data()),
                        static_cast<std::size_t>(frame.stride_bytes));
-    const int width = impl_->roi_softmax_mode ? 128 : (region.width / kDownscale / 8) * 8;
-    const int height = impl_->roi_softmax_mode ? 128 : (region.height / kDownscale / 8) * 8;
-    if (width < 32 || height < 32) {
-        return std::nullopt;
-    }
+    int width = 0;
+    int height = 0;
+    cv::Mat patch;
     if (impl_->roi_softmax_mode) {
-        cv::resize(view(cv::Rect(region.x, region.y, region.width, region.height)), impl_->half,
-                   cv::Size(width, height), 0.0, 0.0, cv::INTER_AREA);
+        if (region.width != kRoiNativeSize || region.height != kRoiNativeSize) {
+            return std::nullopt;
+        }
+        width = kRoiNativeSize;
+        height = kRoiNativeSize;
+        patch = view(cv::Rect(region.x, region.y, width, height));
     } else {
+        width = (region.width / kDownscale / 8) * 8;
+        height = (region.height / kDownscale / 8) * 8;
+        if (width < 32 || height < 32) {
+            return std::nullopt;
+        }
         cv::resize(view(cv::Rect(region.x, region.y, width * kDownscale, height * kDownscale)), impl_->half,
                    cv::Size(width, height), 0.0, 0.0, cv::INTER_AREA);
+        patch = impl_->half;
     }
 
     const auto plane = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
     impl_->input.resize(3 * plane);
     const bool rgb = frame.format == PixelFormat::Rgb8;
     for (int y = 0; y < height; ++y) {
-        const auto* row = impl_->half.ptr<unsigned char>(y);
+        const auto* row = patch.ptr<unsigned char>(y);
         for (int x = 0; x < width; ++x) {
             const auto index = static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x);
             for (int channel = 0; channel < 3; ++channel) {

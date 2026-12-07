@@ -32,6 +32,7 @@ public:
 struct ModelPenTrackerConfig {
     float min_score = 0.5F;
     int roi_size_px = 256;
+    int roi_model_size_px = 128;
     int paper_margin_px = 40;
     // Two consecutive detections must agree within this distance before tracking is claimed.
     float max_step_px = 90.0F;
@@ -41,13 +42,15 @@ struct ModelPenTrackerConfig {
 // lost: no extrapolated or remembered position is ever published.
 class ModelPenTracker : public PenObserver {
 public:
-    explicit ModelPenTracker(TipModel& model, ModelPenTrackerConfig config = {}) : model_(model), config_(config) {}
+    explicit ModelPenTracker(TipModel& model, ModelPenTrackerConfig config = {}, TipModel* roi_model = nullptr)
+        : model_(model), config_(config), roi_model_(roi_model) {}
 
     [[nodiscard]] PenObservation update(const FramePacket& frame, const PaperState& paper) override;
 
 private:
     TipModel& model_;
     ModelPenTrackerConfig config_;
+    TipModel* roi_model_ = nullptr;
     std::optional<Point2f> last_tip_;
 };
 
