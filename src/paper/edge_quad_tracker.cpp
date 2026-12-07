@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 
 namespace drawremake {
 namespace {
@@ -96,42 +97,79 @@ std::optional<Line> fitSide(const FramePacket& frame,
         }
         // A gradient needs kGradientSpan samples after the edge, so the usable offsets are
         // [first, first + profile_size - kGradientSpan].
+        const int gradient_count = profile_size - kGradientSpan;
+        std::array<float, 2 * kMaxRadius + 1> gradient{};
+        for (int i = 0; i < gradient_count; ++i) {
+            gradient[static_cast<std::size_t>(i)] =
+                profile[static_cast<std::size_t>(i)] -
+                profile[static_cast<std::size_t>(i + kGradientSpan)];
+        }
         struct GradientPeak {
             float offset = 0.0F;
             float strength = 0.0F;
         };
         std::array<GradientPeak, 2 * kMaxRadius + 1> peaks{};
         int peak_count = 0;
-        // Adjacent four-pixel windows overlap the same sharp transition and can report equal
-        // gradients at offsets several pixels apart. Collapse each contiguous response into one
-        // peak so strongest and nearest compare physical transitions, not window alignments.
-        for (int i = 0; i + kGradientSpan < profile_size;) {
-            const float drop = profile[static_cast<std::size_t>(i)] -
-                               profile[static_cast<std::size_t>(i + kGradientSpan)];
-            if (drop <= config.min_edge_contrast) {
+        // Overlapping windows produce a short plateau around a sharp edge. Consolidate that local
+        // maximum, not the whole above-threshold run: a broad inward shadow ramp can also exceed
+        // the contrast threshold, but its response rises toward the physical paper boundary.
+        constexpr float kPeakPlateauTolerance = 1.0F;
+        for (int i = 0; i < gradient_count;) {
+            if (gradient[static_cast<std::size_t>(i)] <= config.min_edge_contrast) {
                 ++i;
                 continue;
             }
+            const float plateau_level = gradient[static_cast<std::size_t>(i)];
+            int plateau_end = i;
+            while (plateau_end + 1 < gradient_count &&
+                   gradient[static_cast<std::size_t>(plateau_end + 1)] > config.min_edge_contrast &&
+                   std::abs(gradient[static_cast<std::size_t>(plateau_end + 1)] - plateau_level) <=
+                       kPeakPlateauTolerance) {
+                ++plateau_end;
+            }
+            const float left = i == 0 ? -std::numeric_limits<float>::infinity()
+                                      : gradient[static_cast<std::size_t>(i - 1)];
+            const float right = plateau_end + 1 == gradient_count
+                                    ? -std::numeric_limits<float>::infinity()
+                                    : gradient[static_cast<std::size_t>(plateau_end + 1)];
+            const bool is_local_maximum = plateau_level >= left - kPeakPlateauTolerance &&
+                                          plateau_level >= right - kPeakPlateauTolerance &&
+                                          (plateau_level > left + kPeakPlateauTolerance ||
+                                           plateau_level > right + kPeakPlateauTolerance);
+            if (!is_local_maximum) {
+                i = plateau_end + 1;
+                continue;
+            }
+
             float weighted_offset = 0.0F;
             float total_weight = 0.0F;
-            float peak_strength = 0.0F;
-            do {
-                const float response = profile[static_cast<std::size_t>(i)] -
-                                       profile[static_cast<std::size_t>(i + kGradientSpan)];
-                if (response <= config.min_edge_contrast) {
-                    break;
-                }
+            for (int peak = i; peak <= plateau_end; ++peak) {
+                const float response = gradient[static_cast<std::size_t>(peak)];
                 const float weight = response - config.min_edge_contrast;
-                const float candidate_offset = static_cast<float>(first + i + kGradientSpan / 2);
+                const float candidate_offset =
+                    static_cast<float>(first + peak + kGradientSpan / 2);
                 weighted_offset += candidate_offset * weight;
                 total_weight += weight;
-                peak_strength = std::max(peak_strength, response);
-                ++i;
-            } while (i + kGradientSpan < profile_size);
-            if (total_weight > 0.0F) {
-                peaks[static_cast<std::size_t>(peak_count++)] =
-                    {weighted_offset / total_weight, peak_strength};
             }
+            if (total_weight > 0.0F) {
+                const GradientPeak candidate{weighted_offset / total_weight, plateau_level};
+                // Minor response fluctuations can split one transition into nearby maxima. Merge
+                // only maxima whose four-pixel windows still overlap; separated edges stay apart.
+                if (peak_count > 0 &&
+                    candidate.offset - peaks[static_cast<std::size_t>(peak_count - 1)].offset <
+                        static_cast<float>(kGradientSpan)) {
+                    GradientPeak& previous_peak = peaks[static_cast<std::size_t>(peak_count - 1)];
+                    const float combined_strength = previous_peak.strength + candidate.strength;
+                    previous_peak.offset =
+                        (previous_peak.offset * previous_peak.strength +
+                         candidate.offset * candidate.strength) /
+                        combined_strength;
+                    previous_peak.strength = std::max(previous_peak.strength, candidate.strength);
+                } else {
+                    peaks[static_cast<std::size_t>(peak_count++)] = candidate;
+                }
+            }
+            i = plateau_end + 1;
         }
 
         int best = -1;

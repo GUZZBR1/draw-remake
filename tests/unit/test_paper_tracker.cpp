@@ -1453,6 +1453,22 @@ FramePacket makeSlidingRuleSheet(std::uint64_t sequence, const int top,
                                    width, height, PixelFormat::Gray8, std::move(pixels));
 }
 
+FramePacket makeSheetWithInwardFadingTopShadow(std::uint64_t sequence) {
+    constexpr int width = 640;
+    constexpr int height = 480;
+    std::vector<std::byte> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height),
+                                  std::byte{20});
+    for (int y = 100; y < 360; ++y) {
+        const int luma = std::min(240, 55 + (y - 100) * 11);
+        for (int x = 160; x < 480; ++x) {
+            pixels[static_cast<std::size_t>(y) * width + static_cast<std::size_t>(x)] =
+                static_cast<std::byte>(luma);
+        }
+    }
+    return FramePacket::fromVector(sequence, static_cast<drawremake::TimestampNs>(sequence) * 33'333'333,
+                                   width, height, PixelFormat::Gray8, std::move(pixels));
+}
+
 TEST(PaperTrackerTest, ConflictingAmbiguousPhysicalEdgeAndPrintedRuleWithholdTheMap) {
     // The physical edge at y=100 has a narrow dark strip outside it, followed by a bright object.
     // The print at y=115..125 is closer to the old y=120 prior. Both boundaries look like a local
@@ -1511,6 +1527,29 @@ TEST(PaperTrackerTest, NearbyOffsetsFromOneBrightBackedPhysicalEdgeDoNotConflict
             EXPECT_NEAR(state.corners_image[1].y, 100.0F, 2.0F)
                 << "prior top " << prior_top << ", frame " << sequence;
         }
+    }
+}
+
+TEST(PaperTrackerTest, SharpSheetEdgeDoesNotFollowAnInwardFadingShadow) {
+    PaperTrackerConfig config;
+    config.calibrated_corners_normalized =
+        Quad{{{160.0F / 639.0F, 100.0F / 479.0F},
+              {480.0F / 639.0F, 100.0F / 479.0F},
+              {480.0F / 639.0F, 360.0F / 479.0F},
+              {160.0F / 639.0F, 360.0F / 479.0F}}};
+    PaperTracker tracker(config);
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 4; ++sequence) {
+        state = tracker.update(makeSlidingRuleSheet(sequence, 100, false, false));
+    }
+    ASSERT_EQ(state.status, PaperStatus::Locked);
+
+    for (std::uint64_t sequence = 4; sequence < 9; ++sequence) {
+        state = tracker.update(makeSheetWithInwardFadingTopShadow(sequence));
+        ASSERT_EQ(state.status, PaperStatus::Locked) << "frame " << sequence;
+        ASSERT_TRUE(state.image_to_normalized.has_value());
+        EXPECT_NEAR(state.corners_image[0].y, 100.0F, 2.0F) << "frame " << sequence;
+        EXPECT_NEAR(state.corners_image[1].y, 100.0F, 2.0F) << "frame " << sequence;
     }
 }
 
@@ -1779,6 +1818,41 @@ TEST(PaperTrackerTest, BoundedSaturatedBackingMatJustBeyondContactSpanCorroborat
     }
     ASSERT_TRUE(state.image_to_normalized.has_value())
         << "the five-pixel backing-mat runs next to the contour span are visible border evidence";
+    EXPECT_EQ(state.status, PaperStatus::Locked);
+}
+
+FramePacket makeSheetOnFiniteSaturatedMat(std::uint64_t sequence) {
+    constexpr int width = 640;
+    constexpr int height = 480;
+    constexpr int stride = width * 3;
+    std::vector<std::byte> pixels(static_cast<std::size_t>(stride) * static_cast<std::size_t>(height),
+                                  std::byte{45});
+    const auto fill = [&](const int x0, const int y0, const int x1, const int y1,
+                          const std::uint8_t b, const std::uint8_t g, const std::uint8_t r) {
+        for (int y = y0; y < y1; ++y) {
+            for (int x = x0; x < x1; ++x) {
+                std::byte* pixel = pixels.data() + static_cast<std::ptrdiff_t>(y) * stride +
+                                   static_cast<std::ptrdiff_t>(x) * 3;
+                pixel[0] = std::byte{b};
+                pixel[1] = std::byte{g};
+                pixel[2] = std::byte{r};
+            }
+        }
+    };
+    fill(0, 75, 510, 405, 50, 175, 175);
+    fill(2, 80, 500, 400, 215, 215, 215);
+    return FramePacket::fromVector(sequence, static_cast<drawremake::TimestampNs>(sequence) * 33'333'333,
+                                   width, height, PixelFormat::Bgr8, std::move(pixels), stride);
+}
+
+TEST(PaperTrackerTest, SheetWithVisibleMarginsOnFiniteSaturatedMatIsLocked) {
+    PaperTracker tracker;
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+        state = tracker.update(makeSheetOnFiniteSaturatedMat(sequence));
+    }
+    ASSERT_TRUE(state.image_to_normalized.has_value())
+        << "the backing mat extends ten pixels beyond the sheet's opposite edge";
     EXPECT_EQ(state.status, PaperStatus::Locked);
 }
 

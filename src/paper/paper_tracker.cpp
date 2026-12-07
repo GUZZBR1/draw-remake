@@ -216,7 +216,8 @@ bool saturatedSurfaceContinuesBeyondSpan(const cv::Mat& hsv,
                                          const int edge,
                                          const int first,
                                          const int last,
-                                         const cv::Vec3b& reference) {
+                                         const cv::Vec3b& reference,
+                                         const int far_sheet_distance_px) {
     if (hsv.empty()) {
         return false;
     }
@@ -229,9 +230,9 @@ bool saturatedSurfaceContinuesBeyondSpan(const cv::Mat& hsv,
     // matching color continues inward as a band along the frame edge.
     constexpr int kMaximumExtension = 24;
     constexpr int kRequiredRun = 2;
-    constexpr int kAmbiguousInwardBand = 3;
-    constexpr int kMinimumFarMargin = 8;
-    const auto hasBoundedInwardColorBand = [&](const int tangent) {
+    constexpr int kMinimumInwardBand = 3;
+    constexpr int kRequiredPastSheet = 2;
+    const auto inwardColorStopsAtSheet = [&](const int tangent) {
         const int inward_limit = (edge == 0 || edge == 2) ? width : height;
         int matching_depth = 0;
         for (int depth = 0; depth < inward_limit; ++depth) {
@@ -244,14 +245,12 @@ bool saturatedSurfaceContinuesBeyondSpan(const cv::Mat& hsv,
                 default: x = tangent; y = height - 1 - depth; break;
             }
             if (!similarSaturatedSurface(reference, hsv.at<cv::Vec3b>(y, x))) {
-                return matching_depth >= kAmbiguousInwardBand &&
-                       matching_depth < inward_limit - kMinimumFarMargin;
+                break;
             }
             ++matching_depth;
         }
-        // Color that reaches the opposite frame border is consistent with a continuous backing
-        // surface. A color run that ends well before it can be a printed band bounded by the page.
-        return false;
+        return matching_depth >= kMinimumInwardBand &&
+               matching_depth < far_sheet_distance_px + kRequiredPastSheet;
     };
     for (const int direction : {-1, 1}) {
         int matching_run = 0;
@@ -281,14 +280,14 @@ bool saturatedSurfaceContinuesBeyondSpan(const cv::Mat& hsv,
             }
             ++matching_run;
             has_ambiguous_inward_band =
-                has_ambiguous_inward_band || hasBoundedInwardColorBand(tangent);
+                has_ambiguous_inward_band || inwardColorStopsAtSheet(tangent);
         }
         if (matching_run >= kRequiredRun && !has_ambiguous_inward_band) {
             return true;
         }
     }
-    // A multi-pixel inward band is consistent with colored print on the cropped sheet, so that
-    // extension cannot prove a backing margin. Thin backing runs remain useful.
+    // A color band that ends at the visible sheet edge is consistent with print. A wider mat can
+    // corroborate a margin when it demonstrably continues beyond that independently visible edge.
     return false;
 }
 
@@ -305,6 +304,7 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
                                   const int from_px,
                                   const int to_px,
                                   const int band_px,
+                                  const cv::Rect& contour_bounds,
                                   const int processed_width,
                                   const int processed_height,
                                   const double foreground_threshold) {
@@ -327,6 +327,25 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
         const int mapped = static_cast<int>(std::lround(static_cast<double>(value) * scale_tangent));
         return std::clamp(mapped, 0, span - 1);
     };
+    const auto to_original_normal = [&](const int value) {
+        const int mapped = static_cast<int>(std::lround(static_cast<double>(value) * scale_normal));
+        return std::clamp(mapped, 0, limit - 1);
+    };
+    int far_sheet_distance = 0;
+    switch (edge) {
+        case 0:
+            far_sheet_distance = to_original_normal(contour_bounds.x + contour_bounds.width - 1);
+            break;
+        case 1:
+            far_sheet_distance = to_original_normal(contour_bounds.y + contour_bounds.height - 1);
+            break;
+        case 2:
+            far_sheet_distance = (width - 1) - to_original_normal(contour_bounds.x);
+            break;
+        default:
+            far_sheet_distance = (height - 1) - to_original_normal(contour_bounds.y);
+            break;
+    }
     const int band = std::clamp(
         static_cast<int>(std::lround(static_cast<double>(band_px) * scale_normal)), 1, limit - 1);
     const int first = to_original_tangent(std::min(from_px, to_px));
@@ -395,7 +414,8 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
                         reference = candidate;
                     }
                 }
-                corroborated = saturatedSurfaceContinuesBeyondSpan(*hsv, edge, first, last, reference);
+                corroborated = saturatedSurfaceContinuesBeyondSpan(*hsv, edge, first, last, reference,
+                                                                    far_sheet_distance);
             }
             if (corroborated) {
                 ++lines_with_step;
@@ -417,6 +437,7 @@ bool coincidesWithFrameBorder(const std::vector<cv::Point>& contour,
     if (width <= 0 || height <= 0 || contour.size() < 3) {
         return false;
     }
+    const cv::Rect contour_bounds = cv::boundingRect(contour);
     // Small on purpose: the band only has to be wide enough to catch a contour that literally
     // traces the frame. A wide band would also swallow a real sheet framed close to the edges,
     // which is exactly the framing this criterion exists to keep alive. Inside std::max both
@@ -558,14 +579,14 @@ bool coincidesWithFrameBorder(const std::vector<cv::Point>& contour,
                 // Degenerate: length recorded but no usable span. Fall back to the whole border.
                 explained = originalShowsSheetEdgeInSpan(
                     original.gray, original.hsv.empty() ? nullptr : &original.hsv, edge, 0,
-                    (edge == 0 || edge == 2) ? height - 1 : width - 1, contour_band, width, height,
-                    foreground_threshold);
+                    (edge == 0 || edge == 2) ? height - 1 : width - 1, contour_band, contour_bounds,
+                    width, height, foreground_threshold);
             } else {
                 for (const BorderContact& contact : list) {
                     if (originalShowsSheetEdgeInSpan(original.gray,
                                                      original.hsv.empty() ? nullptr : &original.hsv,
-                                                     edge, contact.from_px, contact.to_px, contour_band, width, height,
-                                                     foreground_threshold)) {
+                                                     edge, contact.from_px, contact.to_px, contour_band,
+                                                     contour_bounds, width, height, foreground_threshold)) {
                         explained = true;
                         break;
                     }
