@@ -235,6 +235,7 @@ bool saturatedSurfaceContinuesBeyondSpan(const cv::Mat& hsv,
     constexpr int kRequiredPastSheet = 2;
     const auto inwardColorStopsAtSheet = [&](const int tangent) {
         const int inward_limit = (edge == 0 || edge == 2) ? width : height;
+        const std::optional<int> far_sheet_distance = far_sheet_distance_at(tangent);
         int matching_depth = 0;
         bool reaches_opposite_frame = false;
         for (int depth = 0; depth < inward_limit; ++depth) {
@@ -251,13 +252,16 @@ bool saturatedSurfaceContinuesBeyondSpan(const cv::Mat& hsv,
             }
             ++matching_depth;
             reaches_opposite_frame = depth + 1 == inward_limit;
+            if (far_sheet_distance.has_value() &&
+                matching_depth >= *far_sheet_distance + kRequiredPastSheet + 1) {
+                return false;  // enough same-color pixels continue beyond the projected sheet edge
+            }
         }
         // A run reaching the far image border has no in-frame stopping point. It is usable only
         // because the caller separately verified the opposite sheet edge in the original pixels.
         if (reaches_opposite_frame || matching_depth < kMinimumInwardBand) {
             return false;
         }
-        const std::optional<int> far_sheet_distance = far_sheet_distance_at(tangent);
         if (!far_sheet_distance.has_value()) {
             return true;  // without a local projection, this color run cannot prove visible backing
         }
@@ -293,8 +297,10 @@ bool saturatedSurfaceContinuesBeyondSpan(const cv::Mat& hsv,
                 break;
             }
             ++matching_run;
-            has_ambiguous_inward_band =
-                has_ambiguous_inward_band || inwardColorStopsAtSheet(tangent);
+            if (inwardColorStopsAtSheet(tangent)) {
+                has_ambiguous_inward_band = true;
+                break;
+            }
         }
         if (matching_run >= kRequiredRun && !has_ambiguous_inward_band) {
             return true;
