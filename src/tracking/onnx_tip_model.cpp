@@ -23,6 +23,7 @@ struct OnnxTipModel::Impl {
     Ort::MemoryInfo memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
     cv::Mat half;
     std::vector<float> input;
+    bool roi_softmax_mode = false;
 };
 
 OnnxTipModel::OnnxTipModel(const std::string& path, const int threads) : impl_(std::make_unique<Impl>()) {
@@ -30,6 +31,11 @@ OnnxTipModel::OnnxTipModel(const std::string& path, const int threads) : impl_(s
     options.SetIntraOpNumThreads(threads);
     options.SetInterOpNumThreads(1);
     impl_->session = std::make_unique<Ort::Session>(impl_->environment, path.c_str(), options);
+    if (impl_->session->GetOutputCount() >= 2) {
+        Ort::AllocatorWithDefaultOptions alloc;
+        const auto name0 = impl_->session->GetOutputNameAllocated(0, alloc);
+        impl_->roi_softmax_mode = (std::string(name0.get()) == "xy");
+    }
 }
 
 OnnxTipModel::~OnnxTipModel() = default;
@@ -38,17 +44,24 @@ std::optional<TipPeak> OnnxTipModel::locate(const FramePacket& frame, const TipR
     if (!frame.isValid() || frame.format == PixelFormat::Gray8) {
         return std::nullopt;
     }
-    // Model dimensions are multiples of 8 half-resolution pixels.
-    const int width = (region.width / kDownscale / 8) * 8;
-    const int height = (region.height / kDownscale / 8) * 8;
-    if (width < 32 || height < 32 || region.x < 0 || region.y < 0 || region.x + region.width > frame.width ||
+    if (region.x < 0 || region.y < 0 || region.x + region.width > frame.width ||
         region.y + region.height > frame.height) {
         return std::nullopt;
     }
     const cv::Mat view(frame.height, frame.width, CV_8UC3, const_cast<std::byte*>(frame.data()),
                        static_cast<std::size_t>(frame.stride_bytes));
-    cv::resize(view(cv::Rect(region.x, region.y, width * kDownscale, height * kDownscale)), impl_->half,
-               cv::Size(width, height), 0.0, 0.0, cv::INTER_AREA);
+    const int width = impl_->roi_softmax_mode ? 128 : (region.width / kDownscale / 8) * 8;
+    const int height = impl_->roi_softmax_mode ? 128 : (region.height / kDownscale / 8) * 8;
+    if (width < 32 || height < 32) {
+        return std::nullopt;
+    }
+    if (impl_->roi_softmax_mode) {
+        cv::resize(view(cv::Rect(region.x, region.y, region.width, region.height)), impl_->half,
+                   cv::Size(width, height), 0.0, 0.0, cv::INTER_AREA);
+    } else {
+        cv::resize(view(cv::Rect(region.x, region.y, width * kDownscale, height * kDownscale)), impl_->half,
+                   cv::Size(width, height), 0.0, 0.0, cv::INTER_AREA);
+    }
 
     const auto plane = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
     impl_->input.resize(3 * plane);
@@ -69,6 +82,17 @@ std::optional<TipPeak> OnnxTipModel::locate(const FramePacket& frame, const TipR
     const auto tensor = Ort::Value::CreateTensor<float>(impl_->memory, impl_->input.data(), impl_->input.size(),
                                                         shape.data(), shape.size());
     const char* input_names[] = {"image"};
+    if (impl_->roi_softmax_mode) {
+        const char* roi_outputs[] = {"xy", "presence", "contact"};
+        const auto outputs = impl_->session->Run(Ort::RunOptions{nullptr}, input_names, &tensor, 1, roi_outputs, 3);
+        const float* xy = outputs[0].GetTensorData<float>();
+        const float presence = outputs[1].GetTensorData<float>()[0];
+        const float contact = outputs[2].GetTensorData<float>()[0];
+        return TipPeak{{static_cast<float>(region.x) + xy[0] * static_cast<float>(region.width),
+                        static_cast<float>(region.y) + xy[1] * static_cast<float>(region.height)},
+                       presence,
+                       contact};
+    }
     const bool has_contact = impl_->session->GetOutputCount() >= 3;
     const char* output_names[] = {"heat", "offset", "contact"};
     const auto outputs = impl_->session->Run(
