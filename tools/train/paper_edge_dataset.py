@@ -130,10 +130,15 @@ def make_strip(rng, family):
             ink = paper * rng.uniform(0.72, 0.86)
         else:
             ink = _color(rng, low_chroma=False, bright=False) * rng.uniform(0.05, 0.45)
-        image[:, boundary:min(WIDTH, boundary + thickness), :] = ink
-        if boundary + thickness >= WIDTH - 2 or family == 'ambiguous_thick_print':
-            # Without visible return to paper, a thick rule and a physical edge can be the same
-            # strip.  That is evidence-insufficient, not a negative the model may confidently separate.
+        # The false physical candidate is the ink-to-paper transition on the rule's inner side:
+        # ink lies outside the candidate and paper lies inside it, just like a desk-to-paper edge.
+        # Leave paper farther outside too, so the model can learn that the intervening dark band is
+        # bounded print rather than an actual sheet boundary.
+        ink_start = max(0, boundary - thickness)
+        image[:, ink_start:boundary, :] = ink
+        if boundary - thickness <= 2 or family == 'ambiguous_thick_print':
+            # Without a visible paper return on the outside, a thick rule and a physical edge can be
+            # the same strip. That is evidence-insufficient, not a negative to separate confidently.
             valid = 0.0
 
     image = _surface_noise(image, rng)

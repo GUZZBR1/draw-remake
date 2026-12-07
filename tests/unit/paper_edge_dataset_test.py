@@ -67,6 +67,30 @@ def main():
     else:
         raise AssertionError('splitting away every family must fail')
 
+    # The candidate is the ink-to-paper transition on a printed rule: ink is on its outside and
+    # paper returns farther outside. A physical positive keeps the opposite desk-to-paper profile,
+    # including a bright surface beyond a narrow dark gap.
+    thick_rule = None
+    for seed in range(256):
+        candidate = data.sample(seed, 'print_thick_rule')
+        boundary = data.CENTER + candidate['offset']
+        profile = candidate['image'].astype(np.float32).mean(axis=(0, 2))
+        paper_level = float(np.percentile(profile, 80))
+        if (candidate['valid'] == 1.0 and boundary >= 8 and boundary + 5 < data.WIDTH and
+                profile[boundary + 1:boundary + 5].mean() > paper_level * 0.75 and
+                profile[boundary - 4:boundary].mean() < paper_level * 0.70 and
+                profile[:boundary - 5].max() > paper_level * 0.75):
+            thick_rule = candidate
+            break
+    assert thick_rule is not None, 'thick print must put ink before the candidate and paper after it'
+
+    bright_positive = data.sample(1234, 'physical_bright_beyond_dark')
+    boundary = data.CENTER + bright_positive['offset']
+    positive_profile = bright_positive['image'].astype(np.float32).mean(axis=(0, 2))
+    assert bright_positive['edge'] == 1.0 and bright_positive['valid'] == 1.0
+    assert positive_profile[boundary + 1:boundary + 5].mean() > positive_profile[boundary - 4:boundary].mean()
+    assert positive_profile[:boundary - 5].max() > positive_profile[boundary - 4:boundary].mean()
+
     batch, offset, edge, valid = data.encode_batch([first, ambiguous])
     assert batch.shape == (2, 3, data.HEIGHT, data.WIDTH)
     assert batch.dtype == np.float32
@@ -77,6 +101,16 @@ def main():
     assert "'production_promotion': False" in train_source
     assert "weight=valid" in train_source  # ambiguous strips do not supervise edge truth
     assert "holdout_families" in train_source
+    assert "false_accept_rate = metrics['negative_false_accept_rate']" in train_source
+    assert "1.0 if false_accept_rate is None else false_accept_rate" in train_source
+    lines = [line.strip() for line in train_source.splitlines()]
+    evaluation_line = next(i for i, line in enumerate(lines)
+                           if 'metrics = evaluate(model, train_families,' in line)
+    assert lines[evaluation_line + 1] == 'model.train()'
+    selected_line = next(i for i, line in enumerate(lines) if 'model.load_state_dict(best_state)' in line)
+    holdout_line = next(i for i, line in enumerate(lines)
+                        if 'holdout_metrics = evaluate(model, evaluation_families,' in line)
+    assert evaluation_line < selected_line < holdout_line
     return 0
 
 

@@ -129,7 +129,10 @@ def main():
         schedule.step()
         if step % 250 == 0 or step == args.iterations:
             metrics = evaluate(model, train_families, 192, args.seed + 100000 + step, device)
-            key = (-(metrics['negative_false_accept_rate'] or 1.0), metrics['positive_usable_recall'] or 0.0,
+            model.train()
+            false_accept_rate = metrics['negative_false_accept_rate']
+            key = (-(1.0 if false_accept_rate is None else false_accept_rate),
+                   metrics['positive_usable_recall'] or 0.0,
                    metrics['ambiguous_validity_rejection'] or 0.0,
                    metrics['offset_exact_rate_when_positive'] or 0.0)
             print(f'step {step} loss {loss.item():.3f} train {metrics}', flush=True)
