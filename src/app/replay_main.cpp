@@ -41,6 +41,7 @@ void printUsage(const char* program) {
               << "  --stroke-commits DIR  emite 1 evento stroke_commit por bloco de traços e salva o recorte retificado\n"
               << "  --pen-gradient SEQ X Y  Linha B: segue a ponta (pixels) a partir do frame SEQ por gradientes + Lucas-Kanade\n"
               << "  --hybrid-follow-frames N  com --pen-model + --pen-gradient: frames que a Linha B segue sem âncora neural\n"
+              << "  --ink-persistence     Linha C: confirma tinta persistente depois que a ponta sai da região\n"
               << "  --pen-tip X Y         aquisição assistida da ponta em coordenadas normalizadas\n";
 }
 
@@ -80,6 +81,7 @@ int main(int argc, char** argv) {
     float pen_tip_x = 0.0F;
     float pen_tip_y = 0.0F;
     bool gradient_pen = false;
+    bool ink_persistence = false;
     int hybrid_follow_frames = 15;
     std::uint64_t gradient_seed_sequence = 0;
     float gradient_seed_x = 0.0F;
@@ -141,6 +143,8 @@ int main(int argc, char** argv) {
                 gradient_pen = true;
             } else if (arg == "--hybrid-follow-frames" && i + 1 < argc) {
                 hybrid_follow_frames = parseInt(argv[++i], "--hybrid-follow-frames");
+            } else if (arg == "--ink-persistence") {
+                ink_persistence = true;
             } else if (arg == "--no-auto-pen") {
                 automatic_pen = false;
             } else if (arg == "--realtime") {
@@ -292,6 +296,10 @@ int main(int argc, char** argv) {
             modules.contact_classifier = &contact_classifier;
             modules.ink = &ink;
         }
+        drawremake::InkPersistenceVerifier ink_verifier;
+        if (ink_persistence) {
+            modules.ink_verifier = &ink_verifier;
+        }
         drawremake::StrokeCommitTrigger commit_trigger;
         if (!stroke_commits_dir.empty() && modules.ink != nullptr) {
             std::filesystem::create_directories(stroke_commits_dir);
@@ -321,7 +329,8 @@ int main(int argc, char** argv) {
                   << " degraded=" << summary.paper_degraded << " lost=" << summary.paper_lost
                   << " pen_tracking=" << summary.pen_tracking << " pen_coasting=" << summary.pen_coasting
                   << " pen_lost=" << summary.pen_lost << " contact_touch=" << summary.contact_touch
-                  << " contact_uncertain=" << summary.contact_uncertain << " ink_points=" << summary.ink_points_committed << '\n';
+                  << " contact_uncertain=" << summary.contact_uncertain << " ink_points=" << summary.ink_points_committed
+                  << " ink_persistence=" << summary.ink_persistence_confirmed << "/" << summary.ink_persistence_checks << '\n';
         return summary.frames_read > 0 ? 0 : 1;
     } catch (const std::exception& error) {
         std::cerr << "erro: " << error.what() << '\n';

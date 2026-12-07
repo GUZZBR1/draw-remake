@@ -11,6 +11,7 @@
 #include "tracking/pen_tracker.hpp"
 #include "contact/contact_classifier.hpp"
 #include "ink/ink_engine.hpp"
+#include "ink/ink_persistence_verifier.hpp"
 #include "ink/stroke_commit_trigger.hpp"
 
 namespace drawremake {
@@ -36,6 +37,8 @@ struct ReplayModules {
     std::function<void(const ReplayFrameSnapshot&)> frame_observer;
     // Sistema 1 -> Sistema 2: one event per finished block of strokes. The callback returns the path of the
     // rectified crop it saved ("" when none), which is recorded on the JSONL line.
+    // Linha C: confirmação atrasada de tinta persistente depois que a ponta/mão sai da região.
+    InkPersistenceVerifier* ink_verifier = nullptr;
     StrokeCommitTrigger* commit_trigger = nullptr;
     std::function<std::string(const StrokeCommitEvent&, const ReplayFrameSnapshot&)> commit_crop;
 };
@@ -57,6 +60,8 @@ struct ReplaySummary {
     std::uint64_t contact_uncertain = 0;
     std::uint64_t ink_points_committed = 0;
     std::uint64_t stroke_commits = 0;
+    std::uint64_t ink_persistence_checks = 0;
+    std::uint64_t ink_persistence_confirmed = 0;
 };
 
 ReplaySummary runReplay(FrameSource& source,

@@ -7,6 +7,7 @@ add_executable(drawremake_unit_tests
     unit/test_gradient_pen_tracker.cpp
     unit/test_homography.cpp
     unit/test_ink_engine.cpp
+    unit/test_ink_persistence_verifier.cpp
     unit/test_jsonl.cpp
     unit/test_model_pen_tracker.cpp
     unit/test_one_euro_filter.cpp
