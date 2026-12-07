@@ -342,7 +342,7 @@ FramePacket makeSyntheticSheetAtLevel(std::uint64_t sequence, const Quad& corner
     constexpr int width = 640;
     constexpr int height = 480;
     std::vector<std::byte> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height),
-                                  std::byte{120});
+                                  std::byte{desk});
     const auto inside = [&corners_px](float x, float y) {
         int positive = 0;
         int negative = 0;
@@ -627,11 +627,12 @@ namespace {
 // sheet. The printed line has more contrast against the white paper than the paper does against
 // the desk, which is what let the wide search window latch onto it.
 FramePacket makeFramedSheet(std::uint64_t sequence, float rotation_deg, bool with_print,
-                            double print_inset = 34.0) {
+                            double print_inset = 34.0, std::uint8_t desk = 120,
+                            std::uint8_t paper = 245) {
     constexpr int width = 640;
     constexpr int height = 480;
     std::vector<std::byte> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height),
-                                  std::byte{120});
+                                  std::byte{desk});
     const double radians = static_cast<double>(rotation_deg) * 3.14159265358979323846 / 180.0;
     constexpr double half = 166.0;
     constexpr double centre_x = 320.0;
@@ -661,7 +662,7 @@ FramePacket makeFramedSheet(std::uint64_t sequence, float rotation_deg, bool wit
     for (int y = 0; y < height; ++y) {
         for (int x = 0; x < width; ++x) {
             if (inside(static_cast<float>(x), static_cast<float>(y))) {
-                pixels[static_cast<std::size_t>(y) * width + static_cast<std::size_t>(x)] = std::byte{245};
+                pixels[static_cast<std::size_t>(y) * width + static_cast<std::size_t>(x)] = std::byte{paper};
             }
         }
     }
@@ -1299,6 +1300,49 @@ TEST(PaperTrackerTest, AMarginOnOneSideDoesNotExcuseACutOnTheOther) {
             EXPECT_EQ(state.status, PaperStatus::Locked) << test.name;
         }
     }
+}
+
+TEST(PaperTrackerTest, CalibratedModeLocksOnALightDesk) {
+    // Paper at 240 on a matte light desk at 200 is a clean 40-level step, above the configured
+    // 35-level edge contrast floor. A brightness-ratio test must not override that configured
+    // absolute evidence: 240/200 is only 1.20, but the edge is real and stable.
+    const Quad base{{{160.0F, 100.0F}, {480.0F, 100.0F}, {480.0F, 380.0F}, {160.0F, 380.0F}}};
+    PaperTrackerConfig config;
+    config.calibrated_corners_normalized = Quad{{{160.0F / 639.0F, 100.0F / 479.0F},
+                                                {480.0F / 639.0F, 100.0F / 479.0F},
+                                                {480.0F / 639.0F, 380.0F / 479.0F},
+                                                {160.0F / 639.0F, 380.0F / 479.0F}}};
+    PaperTracker tracker(config);
+
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 6; ++sequence) {
+        state = tracker.update(makeSyntheticSheetAtLevel(sequence, base, 240, 200));
+    }
+    ASSERT_TRUE(state.image_to_normalized.has_value());
+    EXPECT_EQ(state.status, PaperStatus::Locked);
+    expectCornersNear(state.corners_image, base, 6.0F);
+}
+
+TEST(PaperTrackerTest, PrintedFrameOnALightDeskDoesNotCaptureCalibratedEdges) {
+    // The light-desk fix must not reopen the printed-frame hijack. The print is inside the close
+    // search window and has much more local contrast than the 40-level paper/desk step, but it is
+    // bounded by paper rather than separating paper from desk.
+    PaperTrackerConfig config;
+    const Quad truth = framedSheetTruth(0.0F);
+    Quad calibrated{};
+    for (std::size_t index = 0; index < truth.size(); ++index) {
+        calibrated[index] = {truth[index].x / 639.0F, truth[index].y / 479.0F};
+    }
+    config.calibrated_corners_normalized = calibrated;
+    PaperTracker tracker(config);
+
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 12; ++sequence) {
+        state = tracker.update(makeFramedSheet(sequence, 0.0F, true, 16.0, 200, 240));
+    }
+    ASSERT_TRUE(state.image_to_normalized.has_value());
+    EXPECT_EQ(state.status, PaperStatus::Locked);
+    expectCornersNear(state.corners_image, truth, 6.0F);
 }
 
 TEST(PaperTrackerTest, CalibratedModeRefindsASideUnderLowExposure) {

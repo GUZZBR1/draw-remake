@@ -211,8 +211,12 @@ std::optional<Line> fitSide(const FramePacket& frame,
 // hid the real edge, the fit locked onto the print, and once the shadow lifted the real edge was
 // ~40 px outside the close window while the print stayed inside it - so the top stayed 40 px off
 // for every subsequent frame and every stroke was addressed against the wrong rectangle.
-bool separatesSheetFromBackground(const FramePacket& frame, const Point2f& a, const Point2f& b, const Line& line,
-                                  const float inset_px) {
+bool separatesSheetFromBackground(const FramePacket& frame,
+                                  const Point2f& a,
+                                  const Point2f& b,
+                                  const Line& line,
+                                  const float inset_px,
+                                  const float min_edge_contrast) {
     const float length = std::hypot(b.x - a.x, b.y - a.y);
     if (!(length > 16.0F)) {
         return false;
@@ -226,8 +230,7 @@ bool separatesSheetFromBackground(const FramePacket& frame, const Point2f& a, co
     // printed stroke is only a few px thick, so a single probe distance can land inside it and make
     // print look like an edge (measured: a 5 px rule gave in=245 / out=5 with a 6 px inset, which
     // is exactly what a real paper/desk step looks like).
-    float inside_sum = 0.0F;
-    float outside_sum = 0.0F;
+    int separating_probes = 0;
     int samples = 0;
     constexpr int kProbes = 12;
     constexpr int kDepths = 4;
@@ -243,32 +246,17 @@ bool separatesSheetFromBackground(const FramePacket& frame, const Point2f& a, co
             outside_best = std::max(outside_best, bilinear(frame, base.x + normal.x * distance,
                                                            base.y + normal.y * distance));
         }
-        inside_sum += inside_best;
-        outside_sum += outside_best;
+        if (inside_best > outside_best + min_edge_contrast) {
+            ++separating_probes;
+        }
         ++samples;
     }
-    if (samples == 0) {
-        return false;
-    }
-    const float mean_inside = inside_sum / static_cast<float>(samples);
-    const float mean_outside = outside_sum / static_cast<float>(samples);
-    const float contrast = mean_inside - mean_outside;
-    // Paper is brighter than a desk by a wide margin even in poor light, and the step is what
-    // separates a sheet border from printed content inside the sheet.
-    if (contrast <= 30.0F) {
-        return false;
-    }
-    // The contrast alone is not enough: a dark printed rule also has a 200+ step where it meets the
-    // paper, just in the other direction. Paper is brighter than the desk, so the INSIDE of a real
-    // border is brighter than the outside - that is what rules out a printed line, and it needs no
-    // absolute floor. A fixed "inside > 90" used to do this job and quietly dropped a real border
-    // under low exposure: with paper at 85 and desk at 25 the step is 60, well past the contrast
-    // minimum, yet the border failed validation and the calibrated tracker kept the previous line
-    // forever (top stuck at y=101 against a true 70, confidence pinned at 0.75).
-    constexpr float kMinimumInsideOutsideRatio = 1.25F;
-    constexpr float kMinimumInsideOverOutside = 12.0F;
-    return mean_inside > std::max(mean_outside * kMinimumInsideOutsideRatio,
-                                  mean_outside + kMinimumInsideOverOutside);
+    // The separation must be sustained along the side, not a mean produced by a few lucky probes.
+    // Printed content is bounded by paper, so its outward probe becomes bright again and fails the
+    // inside-minus-outside test even though its local gradient is strong. Use the configured
+    // absolute contrast rather than a brightness ratio: on a light desk paper at 240 over desk at
+    // 200 is a real 40-level step above the default floor of 35, but its ratio is only 1.20.
+    return samples > 0 && separating_probes * 2 >= samples;
 }
 
 // Fit a side and admit only a line that is the physical paper/background transition. Strongest
@@ -287,7 +275,8 @@ std::optional<Line> fitValidatedSide(const FramePacket& frame,
     const auto strongest = fitSide(frame, a, b, config, radius_px, strongest_support,
                                    EdgeCandidatePreference::Strongest);
     if (strongest.has_value() && strongest_support >= config.min_side_support &&
-        separatesSheetFromBackground(frame, a, b, *strongest, kSheetProbeInset)) {
+        separatesSheetFromBackground(frame, a, b, *strongest, kSheetProbeInset,
+                                     config.min_edge_contrast)) {
         support = strongest_support;
         return strongest;
     }
@@ -296,7 +285,8 @@ std::optional<Line> fitValidatedSide(const FramePacket& frame,
     const auto nearest = fitSide(frame, a, b, config, radius_px, nearest_support,
                                  EdgeCandidatePreference::ClosestToPrevious);
     if (nearest.has_value() && nearest_support >= config.min_side_support &&
-        separatesSheetFromBackground(frame, a, b, *nearest, kSheetProbeInset)) {
+        separatesSheetFromBackground(frame, a, b, *nearest, kSheetProbeInset,
+                                     config.min_edge_contrast)) {
         support = nearest_support;
         return nearest;
     }
