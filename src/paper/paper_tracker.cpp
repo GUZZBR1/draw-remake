@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <opencv2/imgproc.hpp>
 #include <utility>
 #include <vector>
@@ -208,10 +209,9 @@ bool similarSaturatedSurface(const cv::Vec3b& reference, const cv::Vec3b& pixel)
            std::abs(static_cast<int>(reference[2]) - static_cast<int>(pixel[2])) <= 80;
 }
 
-// A saturated strip at the frame edge is ambiguous: it may be a colored desk, but it may also be
-// colored print carried by a cropped sheet. Corroborate it only when the same colored surface is
-// visible on the frame border beyond the contour contact span. Print is bounded by the sheet;
-// the desk is not.
+// A saturated strip at the frame edge is ambiguous: it may be backing, or print on a cropped sheet.
+// Corroborate it only when the same color continues beyond the contact span and past an independently
+// visible far sheet edge in the original image.
 bool saturatedSurfaceContinuesBeyondSpan(const cv::Mat& hsv,
                                          const int edge,
                                          const int first,
@@ -226,8 +226,8 @@ bool saturatedSurfaceContinuesBeyondSpan(const cv::Mat& hsv,
     const int span = (edge == 0 || edge == 2) ? height : width;
     // Closing can erase a narrow mat margin. Look immediately beyond each end of the contour's
     // contact span so a short but continuous backing run remains independent evidence. A printed
-    // frame can also extend beyond the low-chroma contour, though, so reject this evidence when
-    // matching color continues inward as a band along the frame edge.
+    // frame can also extend beyond the low-chroma contour, so compare its inward run with the
+    // independently measured far sheet edge before counting it as backing.
     constexpr int kMaximumExtension = 24;
     constexpr int kRequiredRun = 2;
     constexpr int kMinimumInwardBand = 3;
@@ -235,6 +235,7 @@ bool saturatedSurfaceContinuesBeyondSpan(const cv::Mat& hsv,
     const auto inwardColorStopsAtSheet = [&](const int tangent) {
         const int inward_limit = (edge == 0 || edge == 2) ? width : height;
         int matching_depth = 0;
+        bool reaches_opposite_frame = false;
         for (int depth = 0; depth < inward_limit; ++depth) {
             int x = 0;
             int y = 0;
@@ -248,8 +249,11 @@ bool saturatedSurfaceContinuesBeyondSpan(const cv::Mat& hsv,
                 break;
             }
             ++matching_depth;
+            reaches_opposite_frame = depth + 1 == inward_limit;
         }
-        return matching_depth >= kMinimumInwardBand &&
+        // A run reaching the far image border has no in-frame stopping point. It is usable only
+        // because the caller separately verified the opposite sheet edge in the original pixels.
+        return !reaches_opposite_frame && matching_depth >= kMinimumInwardBand &&
                matching_depth < far_sheet_distance_px + kRequiredPastSheet;
     };
     for (const int direction : {-1, 1}) {
@@ -327,25 +331,86 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
         const int mapped = static_cast<int>(std::lround(static_cast<double>(value) * scale_tangent));
         return std::clamp(mapped, 0, span - 1);
     };
-    const auto to_original_normal = [&](const int value) {
-        const int mapped = static_cast<int>(std::lround(static_cast<double>(value) * scale_normal));
+    // A processed pixel covers a range of original pixels. Use the full footprint at the far side;
+    // mapping only its index points at the first pixel in that range and can put the physical edge
+    // several pixels farther out than the backing cutoff.
+    const auto to_original_normal_first = [&](const int value) {
+        const int mapped = static_cast<int>(std::floor(static_cast<double>(value) * scale_normal));
+        return std::clamp(mapped, 0, limit - 1);
+    };
+    const auto to_original_normal_last = [&](const int value) {
+        const double footprint_end = static_cast<double>(value + 1) * scale_normal;
+        const int mapped = static_cast<int>(std::ceil(footprint_end)) - 1;
         return std::clamp(mapped, 0, limit - 1);
     };
     int far_sheet_distance = 0;
     switch (edge) {
         case 0:
-            far_sheet_distance = to_original_normal(contour_bounds.x + contour_bounds.width - 1);
+            far_sheet_distance = to_original_normal_last(contour_bounds.x + contour_bounds.width - 1);
             break;
         case 1:
-            far_sheet_distance = to_original_normal(contour_bounds.y + contour_bounds.height - 1);
+            far_sheet_distance = to_original_normal_last(contour_bounds.y + contour_bounds.height - 1);
             break;
         case 2:
-            far_sheet_distance = (width - 1) - to_original_normal(contour_bounds.x);
+            far_sheet_distance = (width - 1) - to_original_normal_first(contour_bounds.x);
             break;
         default:
-            far_sheet_distance = (height - 1) - to_original_normal(contour_bounds.y);
+            far_sheet_distance = (height - 1) - to_original_normal_first(contour_bounds.y);
             break;
     }
+    // The mask contour can stop inside a printed border. Confirm the far edge again on original
+    // pixels along this contact line: paper must continue up to a coherent transition to a
+    // non-paper surface near the contour's full source footprint.
+    const auto originalFarSheetDistanceAt = [&](const int tangent) -> std::optional<int> {
+        if (hsv == nullptr || hsv->empty()) {
+            return std::nullopt;
+        }
+        const int search_radius = std::max(8, static_cast<int>(std::ceil(scale_normal * 6.0)));
+        const int first_boundary = std::max(3, far_sheet_distance - search_radius);
+        const int last_boundary = std::min(limit - 2, far_sheet_distance + search_radius);
+        const auto is_paper = [&](const int distance) {
+            int x = 0;
+            int y = 0;
+            switch (edge) {
+                case 0: x = distance; y = tangent; break;
+                case 1: x = tangent; y = distance; break;
+                case 2: x = width - 1 - distance; y = tangent; break;
+                default: x = tangent; y = height - 1 - distance; break;
+            }
+            const cv::Vec3b pixel = hsv->at<cv::Vec3b>(y, x);
+            return pixel[2] >= kPaperValueMin && pixel[1] <= kPaperSaturationMax;
+        };
+
+        int best_boundary = -1;
+        int best_score = -1;
+        int best_hint_distance = std::numeric_limits<int>::max();
+        for (int boundary = first_boundary; boundary <= last_boundary; ++boundary) {
+            int paper_inside = 0;
+            int paper_outside = 0;
+            for (int sample = 1; sample <= 3; ++sample) {
+                paper_inside += is_paper(boundary - sample) ? 1 : 0;
+                const int outside_distance = boundary + sample - 1;
+                if (outside_distance < limit) {
+                    paper_outside += is_paper(outside_distance) ? 1 : 0;
+                }
+            }
+            const int outside_samples = std::min(3, limit - boundary);
+            if (paper_inside < 2 || outside_samples < 2 || paper_outside * 2 > outside_samples) {
+                continue;
+            }
+            const int score = paper_inside + (outside_samples - paper_outside);
+            const int hint_distance = std::abs((boundary - 1) - far_sheet_distance);
+            if (score > best_score || (score == best_score && hint_distance < best_hint_distance)) {
+                best_boundary = boundary;
+                best_score = score;
+                best_hint_distance = hint_distance;
+            }
+        }
+        if (best_boundary < 0) {
+            return std::nullopt;
+        }
+        return best_boundary - 1;  // last original-resolution paper pixel
+    };
     const int band = std::clamp(
         static_cast<int>(std::lround(static_cast<double>(band_px) * scale_normal)), 1, limit - 1);
     const int first = to_original_tangent(std::min(from_px, to_px));
@@ -414,8 +479,10 @@ bool originalShowsSheetEdgeInSpan(const cv::Mat& gray,
                         reference = candidate;
                     }
                 }
-                corroborated = saturatedSurfaceContinuesBeyondSpan(*hsv, edge, first, last, reference,
-                                                                    far_sheet_distance);
+                const std::optional<int> original_far_edge = originalFarSheetDistanceAt(offset);
+                corroborated = original_far_edge.has_value() &&
+                               saturatedSurfaceContinuesBeyondSpan(*hsv, edge, first, last, reference,
+                                                                   *original_far_edge);
             }
             if (corroborated) {
                 ++lines_with_step;
