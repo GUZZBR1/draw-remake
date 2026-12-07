@@ -1936,6 +1936,56 @@ TEST(PaperTrackerTest, FullyVisibleTaperedSheetOnSaturatedDeskIsLocked) {
     EXPECT_NEAR(state.corners_image[2].x, 355.0F, 8.0F);
 }
 
+FramePacket makeCroppedTaperedSheetWithSaturatedFrame(std::uint64_t sequence) {
+    constexpr int width = 480;
+    constexpr int height = 360;
+    constexpr int stride = width * 3;
+    std::vector<std::byte> pixels(static_cast<std::size_t>(stride) * static_cast<std::size_t>(height));
+    const auto put = [&](const int x, const int y, const std::uint8_t b, const std::uint8_t g,
+                         const std::uint8_t r) {
+        std::byte* pixel = pixels.data() + static_cast<std::ptrdiff_t>(y) * stride +
+                           static_cast<std::ptrdiff_t>(x) * 3;
+        pixel[0] = std::byte{b};
+        pixel[1] = std::byte{g};
+        pixel[2] = std::byte{r};
+    };
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            put(x, y, 45, 45, 45);
+        }
+    }
+    for (int y = 40; y < 320; ++y) {
+        const float fraction = static_cast<float>(y - 40) / 279.0F;
+        const int right = static_cast<int>(std::lround(410.0F - fraction * 55.0F));
+        for (int x = 0; x <= right; ++x) {
+            put(x, y, 215, 215, 215);
+        }
+    }
+    // A two-pixel cropped-side rule joins the top rule. The top rule ends exactly at the physical
+    // far edge, so neither colored band is backing visible beyond the sheet.
+    for (int y = 40; y < 320; ++y) {
+        put(0, y, 50, 175, 175);
+        put(1, y, 50, 175, 175);
+    }
+    for (int y = 40; y < 43; ++y) {
+        for (int x = 0; x <= 410; ++x) {
+            put(x, y, 50, 175, 175);
+        }
+    }
+    return FramePacket::fromVector(sequence, static_cast<drawremake::TimestampNs>(sequence) * 33'333'333,
+                                   width, height, PixelFormat::Bgr8, std::move(pixels), stride);
+}
+
+TEST(PaperTrackerTest, CroppedTaperedSheetCannotUseItsSaturatedFrameAsBacking) {
+    PaperTracker tracker;
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+        state = tracker.update(makeCroppedTaperedSheetWithSaturatedFrame(sequence));
+    }
+    EXPECT_FALSE(state.image_to_normalized.has_value())
+        << "the colored top rule ends at the tapered sheet edge and cannot corroborate its crop";
+}
+
 FramePacket makeCroppedSheetWithSaturatedFramePrint(std::uint64_t sequence) {
     constexpr int width = 640;
     constexpr int height = 480;
