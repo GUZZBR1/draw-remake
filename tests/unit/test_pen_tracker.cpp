@@ -216,7 +216,9 @@ TEST(PenTrackerTest, KeepsTrackingThroughFastInitialMotion) {
     EXPECT_EQ(visible_tracking_frames, spec.frame_count);
 }
 
-FramePacket makeControlledPenFrame(std::uint64_t sequence, const std::optional<Point2f>& tip) {
+FramePacket makeControlledPenFrameAt(std::uint64_t sequence,
+                                     const drawremake::TimestampNs timestamp,
+                                     const std::optional<Point2f>& tip) {
     constexpr int width = 640;
     constexpr int height = 480;
     cv::Mat image(height, width, CV_8UC3, cv::Scalar(52, 56, 61));
@@ -228,8 +230,12 @@ FramePacket makeControlledPenFrame(std::uint64_t sequence, const std::optional<P
         cv::line(image, tail, cv_tip, cv::Scalar(170, 75, 45), 3, cv::LINE_AA);
         cv::circle(image, cv_tip, 3, cv::Scalar(18, 18, 18), cv::FILLED, cv::LINE_AA);
     }
-    const auto timestamp = static_cast<drawremake::TimestampNs>((sequence * 1'000'000'000ULL) / 60ULL);
     return drawremake::capture_detail::framePacketFromMat(sequence, timestamp, image);
+}
+
+FramePacket makeControlledPenFrame(std::uint64_t sequence, const std::optional<Point2f>& tip) {
+    const auto timestamp = static_cast<drawremake::TimestampNs>((sequence * 1'000'000'000ULL) / 60ULL);
+    return makeControlledPenFrameAt(sequence, timestamp, tip);
 }
 
 drawremake::PaperState controlledPaperState() {
@@ -276,6 +282,47 @@ TEST(PenTrackerTest, ReacquisitionDoesNotDoubleCountTheOcclusionDuration) {
     EXPECT_EQ(reappeared.status, PenTrackingState::Coasting);
     EXPECT_FALSE(reappeared.tip_visible)
         << "a candidate outside the real occlusion radius must not replace the tip template";
+}
+
+TEST(PenTrackerTest, ReacquisitionRadiusUsesElapsedTimeAtThirtyFps) {
+    PenTrackerConfig config;
+    config.assisted_tip_normalized.reset();
+    config.automatic_acquisition = true;
+    config.max_coast_frames = 16;
+    config.reacquisition_scan_interval_frames = 1;
+    config.max_reacquisition_jump_px = 300.0F;
+    config.velocity_smoothing = 1.0F;
+    PenTracker tracker(config);
+    const auto paper = controlledPaperState();
+    constexpr drawremake::TimestampNs frame_period_ns = 33'333'333;
+
+    for (std::uint64_t sequence = 0; sequence < 4; ++sequence) {
+        const auto tip = Point2f{160.0F + 15.0F * static_cast<float>(sequence), 240.0F};
+        const auto observation = tracker.update(
+            makeControlledPenFrameAt(sequence, static_cast<drawremake::TimestampNs>(sequence) * frame_period_ns, tip),
+            paper);
+        ASSERT_TRUE(observation.tip_visible) << "visible frame " << sequence;
+    }
+
+    for (std::uint64_t sequence = 4; sequence < 12; ++sequence) {
+        const auto observation = tracker.update(
+            makeControlledPenFrameAt(sequence, static_cast<drawremake::TimestampNs>(sequence) * frame_period_ns,
+                                     std::nullopt),
+            paper);
+        ASSERT_EQ(observation.status, PenTrackingState::Coasting) << "occluded frame " << sequence;
+    }
+
+    // The candidate is about 242 px from the capped velocity prediction and farther from the last match.
+    // The elapsed 300 ms already accounts for possible motion; adding a per-coast-frame allowance
+    // inflates the radius enough to accept it despite no matching evidence along that jump.
+    const auto reappeared_frame = makeControlledPenFrameAt(12, 12 * frame_period_ns, Point2f{430.0F, 400.0F});
+    drawremake::SimplePenDetector detector;
+    ASSERT_TRUE(detector.detect(reappeared_frame, paper).has_value())
+        << "the test candidate must be visible to the reacquisition scan";
+    const auto reappeared = tracker.update(reappeared_frame, paper);
+    EXPECT_EQ(reappeared.status, PenTrackingState::Coasting);
+    EXPECT_FALSE(reappeared.tip_visible)
+        << "the frame count controls scan cadence, while elapsed media time sets the jump radius";
 }
 
 TEST(PenTrackerTest, ReacquiresAfterTemporaryOcclusion) {
