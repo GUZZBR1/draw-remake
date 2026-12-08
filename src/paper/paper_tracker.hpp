@@ -90,6 +90,13 @@ private:
     // After a partial fast fit, contour segmentation can mistake an interior shadow boundary for
     // the missing sheet edge. Keep the map withheld until all four physical edges are corroborated.
     bool needs_full_edge_confirmation_ = false;
+    // The local search is deliberately bounded. After it expires, retain the last trusted page
+    // outline while global detection reacquires a complete, stable contour; an inset shadow must
+    // not become a new page just because the local search ran out of room.
+    bool needs_full_page_reacquisition_ = false;
+    std::optional<Quad> full_edge_confirmation_reference_;
+    std::optional<Quad> reacquisition_candidate_;
+    int reacquisition_candidate_frames_ = 0;
     // Rotation accumulated by the per-frame edge tracking since the last FULL detection, in
     // radians and signed. Corner identity is anchored on the reference quad from that detection,
     // so once the sheet has turned far enough the nearest-older-position match stops describing

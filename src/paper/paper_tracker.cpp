@@ -17,6 +17,7 @@ namespace {
 // Bright, low-chroma pixels keep white paper separate from skin and wood in color frames.
 constexpr int kPaperSaturationMax = 40;
 constexpr int kPaperValueMin = 145;
+constexpr float kStableReacquisitionCornerDistancePx = 8.0F;
 
 struct Detection {
     Quad corners{};
@@ -1365,6 +1366,10 @@ PaperState PaperTracker::update(const FramePacket& frame) {
             auto homography = Homography::fromPointCorrespondences(refined, normalizedPaperCorners());
             if (homography.has_value()) {
                 needs_full_edge_confirmation_ = false;
+                needs_full_page_reacquisition_ = false;
+                full_edge_confirmation_reference_.reset();
+                reacquisition_candidate_.reset();
+                reacquisition_candidate_frames_ = 0;
                 tracked_rotation_since_detection_ += quadRotationBetween(previous_corners_, refined);
                 previous_corners_ = refined;
                 previous_homography_ = homography;
@@ -1380,16 +1385,29 @@ PaperState PaperTracker::update(const FramePacket& frame) {
             previous_corners_ = orderQuadCorners(followed->corners, &previous_corners_);
         }
         ++missed_frames_;
-        if (missed_frames_ > config_.max_coast_frames) {
-            previous_homography_.reset();
+        if (missed_frames_ <= config_.max_coast_frames) {
+            state.status = PaperStatus::Degraded;
+            state.corners_image = previous_corners_;
+            state.confidence = static_cast<float>(
+                0.5 * std::clamp(1.0 - static_cast<double>(missed_frames_) /
+                                           static_cast<double>(std::max(1, config_.max_coast_frames)),
+                                 0.0, 1.0));
+            return state;
         }
-        state.status = PaperStatus::Degraded;
-        state.corners_image = previous_corners_;
-        state.confidence = static_cast<float>(
-            0.5 * std::clamp(1.0 - static_cast<double>(missed_frames_) /
-                                       static_cast<double>(std::max(1, config_.max_coast_frames)),
-                             0.0, 1.0));
-        return state;
+
+        // The local edge search has exhausted its bounded coast window. Resume full-frame
+        // detection, but retain the last trusted page outline so an inset shadow/print contour
+        // cannot become a new page during global reacquisition.
+        needs_full_edge_confirmation_ = false;
+        needs_full_page_reacquisition_ = true;
+        reacquisition_candidate_.reset();
+        reacquisition_candidate_frames_ = 0;
+        has_previous_corners_ = false;
+        consecutive_detections_ = 0;
+        previous_homography_.reset();
+        if (!full_edge_confirmation_reference_.has_value()) {
+            full_edge_confirmation_reference_ = previous_corners_;
+        }
     }
 
     bool edge_follow_requires_detection = false;
@@ -1463,6 +1481,77 @@ PaperState PaperTracker::update(const FramePacket& frame) {
     const Detection detection = detectPaper(frame, config_, identity_hint.has_value() ? &*identity_hint : nullptr);
     tracked_rotation_since_detection_ = 0.0;
     frames_since_detection_ = 0;
+    if (needs_full_page_reacquisition_) {
+        if (detection.area_fraction <= 0.0) {
+            // No complete page contour is available. Keep the address withheld and wait for
+            // global evidence to change.
+            reacquisition_candidate_.reset();
+            reacquisition_candidate_frames_ = 0;
+            state.status = PaperStatus::Lost;
+            state.confidence = 0.0F;
+            return state;
+        }
+
+        Quad candidate = detection.corners;
+        if (full_edge_confirmation_reference_.has_value()) {
+            candidate = orderQuadCorners(candidate, &*full_edge_confirmation_reference_);
+            if (looksLikeInsetContourFragment(candidate, *full_edge_confirmation_reference_,
+                                              config_.edge_tracking.max_corner_step_px)) {
+                // A complete-looking contour inside the last trusted page is still an inset
+                // shadow/print candidate, not evidence that the sheet was reacquired.
+                reacquisition_candidate_.reset();
+                reacquisition_candidate_frames_ = 0;
+                state.status = PaperStatus::Lost;
+                state.confidence = 0.0F;
+                return state;
+            }
+        }
+        if (reacquisition_candidate_.has_value()) {
+            candidate = orderQuadCorners(candidate, &*reacquisition_candidate_);
+            if (meanCornerDistance(candidate, *reacquisition_candidate_) <=
+                kStableReacquisitionCornerDistancePx) {
+                ++reacquisition_candidate_frames_;
+            } else {
+                reacquisition_candidate_frames_ = 1;
+            }
+        } else {
+            reacquisition_candidate_frames_ = 1;
+        }
+        reacquisition_candidate_ = candidate;
+
+        state.status = PaperStatus::Detecting;
+        state.corners_image = candidate;
+        state.confidence = detectionConfidence(detection);
+        if (reacquisition_candidate_frames_ < std::max(1, config_.consecutive_detections_required)) {
+            return state;
+        }
+
+        const auto homography = Homography::fromPointCorrespondences(candidate, normalizedPaperCorners());
+        if (!homography.has_value()) {
+            reacquisition_candidate_.reset();
+            reacquisition_candidate_frames_ = 0;
+            state.status = PaperStatus::Lost;
+            state.confidence = 0.0F;
+            return state;
+        }
+
+        needs_full_page_reacquisition_ = false;
+        full_edge_confirmation_reference_.reset();
+        reacquisition_candidate_.reset();
+        reacquisition_candidate_frames_ = 0;
+        needs_full_edge_confirmation_ = false;
+        previous_corners_ = candidate;
+        previous_homography_ = homography;
+        has_previous_corners_ = true;
+        missed_frames_ = 0;
+        consecutive_detections_ = std::max(1, config_.consecutive_detections_required);
+        last_detection_confidence_ = state.confidence;
+        has_last_detection_confidence_ = true;
+        state.status = PaperStatus::Locked;
+        state.image_to_normalized = homography;
+        state.confidence = std::min(1.0F, state.confidence + 0.05F);
+        return state;
+    }
     if (detection.area_fraction > 0.0 && partial_edge_seed.has_value() && previous_homography_.has_value() &&
         looksLikeInsetContourFragment(detection.corners, previous_corners_,
                                       config_.edge_tracking.max_corner_step_px)) {
@@ -1470,6 +1559,7 @@ PaperState PaperTracker::update(const FramePacket& frame) {
         // physical edge being unobservable. Do not promote that smaller in-frame contour. Keep
         // confirmed sides only as a moving search seed and wait for the fourth physical edge.
         needs_full_edge_confirmation_ = true;
+        full_edge_confirmation_reference_ = previous_corners_;
         previous_corners_ = *partial_edge_seed;
         ++missed_frames_;
         state.status = PaperStatus::Degraded;

@@ -1055,6 +1055,48 @@ TEST(PaperTrackerTest, InteriorShadowCannotReplaceAnUncorroboratedPageEdge) {
     expectCornersNear(state.corners_image, page, 4.0F);
 }
 
+TEST(PaperTrackerTest, GlobalReacquisitionAfterInsetShadowRequiresACompleteStablePage) {
+    PaperTrackerConfig config;
+    config.detection_interval_frames = 10000;
+    config.consecutive_detections_required = 3;
+    config.max_coast_frames = 3;
+    PaperTracker tracker(config);
+    const Quad page{{{100.0F, 60.0F}, {540.0F, 60.0F}, {540.0F, 420.0F}, {100.0F, 420.0F}}};
+
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+        state = tracker.update(makeSyntheticSheet(sequence, page));
+    }
+    ASSERT_EQ(state.status, PaperStatus::Locked);
+    ASSERT_TRUE(state.image_to_normalized.has_value());
+
+    state = tracker.update(makeSheetWithInteriorShadow(8, page));
+    EXPECT_EQ(state.status, PaperStatus::Degraded);
+    EXPECT_FALSE(state.image_to_normalized.has_value());
+
+    // The local four-edge confirmation must be bounded. The inset contour remains visible after
+    // the coast expires, but it must stay quarantined rather than being promoted by global detect.
+    for (std::uint64_t sequence = 9; sequence < 20; ++sequence) {
+        state = tracker.update(makeSheetWithInteriorShadow(sequence, page));
+        EXPECT_FALSE(state.image_to_normalized.has_value()) << "shadow frame " << sequence;
+    }
+    EXPECT_EQ(state.status, PaperStatus::Lost);
+
+    // Once the sheet is moved far outside the old local search, full-frame detection can recover
+    // it. Three stable observations are required before its homography is published.
+    const Quad moved = shifted(page, 80.0F, 0.0F);
+    for (std::uint64_t sequence = 20; sequence < 23; ++sequence) {
+        state = tracker.update(makeSyntheticSheet(sequence, moved));
+        if (sequence < 22) {
+            EXPECT_FALSE(state.image_to_normalized.has_value()) << "candidate frame " << sequence;
+            EXPECT_EQ(state.status, PaperStatus::Detecting);
+        }
+    }
+    ASSERT_EQ(state.status, PaperStatus::Locked);
+    ASSERT_TRUE(state.image_to_normalized.has_value());
+    expectCornersNear(state.corners_image, moved, 4.0F);
+}
+
 TEST(PaperEdgeTrackingTest, PartialFitWithholdsCalibratedMapUntilAllSidesReturn) {
     const Quad page{{{150.0F, 100.0F}, {450.0F, 100.0F}, {450.0F, 380.0F}, {150.0F, 380.0F}}};
     PaperTrackerConfig config;
