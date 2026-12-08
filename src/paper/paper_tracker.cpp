@@ -970,6 +970,47 @@ float meanCornerDistance(const Quad& a, const Quad& b) {
     return sum / static_cast<float>(a.size());
 }
 
+double quadArea(const Quad& quad) {
+    double twice_area = 0.0;
+    for (std::size_t i = 0; i < quad.size(); ++i) {
+        const Point2f& a = quad[i];
+        const Point2f& b = quad[(i + 1) % quad.size()];
+        twice_area += static_cast<double>(a.x) * b.y - static_cast<double>(a.y) * b.x;
+    }
+    return std::abs(twice_area) * 0.5;
+}
+
+bool containsQuad(const Quad& outer, const Quad& inner) {
+    const double orientation = quadSignedArea(outer) >= 0.0 ? 1.0 : -1.0;
+    for (const Point2f& point : inner) {
+        for (std::size_t i = 0; i < outer.size(); ++i) {
+            const Point2f& a = outer[i];
+            const Point2f& b = outer[(i + 1) % outer.size()];
+            const double cross = (static_cast<double>(b.x) - a.x) * (static_cast<double>(point.y) - a.y) -
+                                 (static_cast<double>(b.y) - a.y) * (static_cast<double>(point.x) - a.x);
+            if (cross * orientation < -1.0) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool looksLikeInsetContourFragment(const Quad& contour, const Quad& trusted_quad, const float max_corner_step_px) {
+    if (quadArea(contour) >= quadArea(trusted_quad) || !containsQuad(trusted_quad, contour)) {
+        return false;
+    }
+    float largest_corner_shift = 0.0F;
+    for (std::size_t i = 0; i < contour.size(); ++i) {
+        largest_corner_shift = std::max(largest_corner_shift,
+                                        std::hypot(contour[i].x - trusted_quad[i].x,
+                                                   contour[i].y - trusted_quad[i].y));
+    }
+    // A contour wholly inside the last trusted page and beyond the per-frame fit bound is more
+    // consistent with an interior shadow/print than a newly observed page boundary.
+    return largest_corner_shift > max_corner_step_px;
+}
+
 std::vector<cv::Point2f> largestContourRectangle(const std::vector<std::vector<cv::Point>>& contours,
                                                  const double minimum_area,
                                                  double& largest_valid_area,
@@ -1247,6 +1288,14 @@ PaperState PaperTracker::updateCalibrated(const FramePacket& frame) {
         }
     }
 
+    // A partial fit still gives a useful search seed: its supported sides are measured now, and
+    // the unsupported side retains its last verified line. Advancing this private seed lets the
+    // tracker recover after gradual motion while withholding a homography until the hidden edge
+    // returns. The old quad remains only a coast status, never a current map.
+    if (fit.has_value() && fit->corroborated_sides >= 3) {
+        previous_corners_ = orderQuadCorners(fit->corners, &previous_corners_);
+    }
+
     // The last verified quad stays as the search seed, but is only published for a short coast.
     if (previous_homography_.has_value() && missed_frames_ < config_.max_coast_frames) {
         ++missed_frames_;
@@ -1308,7 +1357,43 @@ PaperState PaperTracker::update(const FramePacket& frame) {
     const bool high_confidence = already_locked && has_last_detection_confidence_ &&
                                  last_detection_confidence_ >= 0.90F && missed_frames_ == 0 &&
                                  previous_homography_.has_value();
+
+    if (needs_full_edge_confirmation_) {
+        const auto followed = trackQuadEdges(frame, previous_corners_, config_.edge_tracking);
+        if (followed.has_value() && followed->corroborated_sides == 4) {
+            const Quad refined = orderQuadCorners(followed->corners, &previous_corners_);
+            auto homography = Homography::fromPointCorrespondences(refined, normalizedPaperCorners());
+            if (homography.has_value()) {
+                needs_full_edge_confirmation_ = false;
+                tracked_rotation_since_detection_ += quadRotationBetween(previous_corners_, refined);
+                previous_corners_ = refined;
+                previous_homography_ = homography;
+                missed_frames_ = 0;
+                state.status = PaperStatus::Locked;
+                state.corners_image = refined;
+                state.image_to_normalized = homography;
+                state.confidence = std::min(1.0F, last_detection_confidence_ + 0.05F);
+                return state;
+            }
+        }
+        if (followed.has_value() && followed->corroborated_sides >= 3) {
+            previous_corners_ = orderQuadCorners(followed->corners, &previous_corners_);
+        }
+        ++missed_frames_;
+        if (missed_frames_ > config_.max_coast_frames) {
+            previous_homography_.reset();
+        }
+        state.status = PaperStatus::Degraded;
+        state.corners_image = previous_corners_;
+        state.confidence = static_cast<float>(
+            0.5 * std::clamp(1.0 - static_cast<double>(missed_frames_) /
+                                       static_cast<double>(std::max(1, config_.max_coast_frames)),
+                             0.0, 1.0));
+        return state;
+    }
+
     bool edge_follow_requires_detection = false;
+    std::optional<Quad> partial_edge_seed;
     if (high_confidence && !periodic_due) {
         // Republishing the previous quad verbatim used to mean the published corners froze for
         // the whole detection interval: measured drift reached half the sheet (~212 px on a
@@ -1339,6 +1424,13 @@ PaperState PaperTracker::update(const FramePacket& frame) {
                     state.confidence = std::min(1.0F, last_detection_confidence_ + 0.05F);
                     return state;
                 }
+            }
+            if (followed.has_value() && followed->corroborated_sides >= 3) {
+                // The contour path can recover a genuine edge that moves outside this search
+                // window, so keep it available. The result is checked below for an inset contour
+                // whose apparent edge moved farther than the fit could verify.
+                partial_edge_seed = orderQuadCorners(followed->corners, &previous_corners_);
+                edge_follow_requires_detection = true;
             }
             // A partial fit retains the old line for the unsupported side. Do not publish that
             // mixed geometry or coast it as Locked; run full contour detection and let its crop
@@ -1371,6 +1463,23 @@ PaperState PaperTracker::update(const FramePacket& frame) {
     const Detection detection = detectPaper(frame, config_, identity_hint.has_value() ? &*identity_hint : nullptr);
     tracked_rotation_since_detection_ = 0.0;
     frames_since_detection_ = 0;
+    if (detection.area_fraction > 0.0 && partial_edge_seed.has_value() && previous_homography_.has_value() &&
+        looksLikeInsetContourFragment(detection.corners, previous_corners_,
+                                      config_.edge_tracking.max_corner_step_px)) {
+        // A strong shadow inside the page can create a complete bright rectangle, despite one
+        // physical edge being unobservable. Do not promote that smaller in-frame contour. Keep
+        // confirmed sides only as a moving search seed and wait for the fourth physical edge.
+        needs_full_edge_confirmation_ = true;
+        previous_corners_ = *partial_edge_seed;
+        ++missed_frames_;
+        state.status = PaperStatus::Degraded;
+        state.corners_image = previous_corners_;
+        state.confidence = static_cast<float>(
+            0.5 * std::clamp(1.0 - static_cast<double>(missed_frames_) /
+                                       static_cast<double>(std::max(1, config_.max_coast_frames)),
+                             0.0, 1.0));
+        return state;
+    }
     if (detection.area_fraction > 0.0) {
         Quad corners = detection.corners;
         if (!edge_follow_requires_detection && has_previous_corners_ &&

@@ -87,6 +87,9 @@ private:
     int frames_since_detection_ = 0;
     bool has_last_detection_confidence_ = false;
     float last_detection_confidence_ = 0.0F;
+    // After a partial fast fit, contour segmentation can mistake an interior shadow boundary for
+    // the missing sheet edge. Keep the map withheld until all four physical edges are corroborated.
+    bool needs_full_edge_confirmation_ = false;
     // Rotation accumulated by the per-frame edge tracking since the last FULL detection, in
     // radians and signed. Corner identity is anchored on the reference quad from that detection,
     // so once the sheet has turned far enough the nearest-older-position match stops describing

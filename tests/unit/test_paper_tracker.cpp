@@ -278,6 +278,26 @@ FramePacket makeSheetWithUnobservableTopEdge(std::uint64_t sequence, const Quad&
                                    width, height, PixelFormat::Gray8, std::move(pixels));
 }
 
+FramePacket makeSheetWithInteriorShadow(std::uint64_t sequence, const Quad& corners_px) {
+    constexpr int width = 640;
+    constexpr int height = 480;
+    const FramePacket sheet = makeSyntheticSheet(sequence, corners_px);
+    std::vector<std::byte> pixels(sheet.data(), sheet.data() + static_cast<std::ptrdiff_t>(width * height));
+    const int left = static_cast<int>(std::lround(corners_px[0].x));
+    const int right = static_cast<int>(std::lround(corners_px[1].x));
+    const int top = static_cast<int>(std::lround(corners_px[0].y));
+    const int shadow_bottom = std::min(height, top + 80);
+    // Darken only the sheet's interior. This hides the physical top edge but leaves a shadow
+    // boundary 80 px inside the image, where contour segmentation can mistake it for the page.
+    for (int y = top; y < shadow_bottom; ++y) {
+        for (int x = left; x <= right; ++x) {
+            pixels[static_cast<std::size_t>(y * width + x)] = std::byte{40};
+        }
+    }
+    return FramePacket::fromVector(sequence, static_cast<drawremake::TimestampNs>(sequence) * 33'333'333,
+                                   width, height, PixelFormat::Gray8, std::move(pixels));
+}
+
 // Draws a sheet that carries a U-shaped dark print inset from three of its sides, optionally with a
 // soft shadow band over the top edge. The print gives high-contrast lines 40 px inside the real
 // border on left, right and bottom; with the top edge softened, the close window can only corroborate
@@ -1003,6 +1023,38 @@ TEST(PaperTrackerTest, PartialEdgeFitCannotKeepTheAutomaticMapLocked) {
     EXPECT_FALSE(state.image_to_normalized.has_value());
 }
 
+TEST(PaperTrackerTest, InteriorShadowCannotReplaceAnUncorroboratedPageEdge) {
+    PaperTrackerConfig config;
+    config.detection_interval_frames = 10000;
+    config.consecutive_detections_required = 3;
+    PaperTracker tracker(config);
+    const Quad page{{{100.0F, 60.0F}, {540.0F, 60.0F}, {540.0F, 420.0F}, {100.0F, 420.0F}}};
+
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+        state = tracker.update(makeSyntheticSheet(sequence, page));
+    }
+    ASSERT_EQ(state.status, PaperStatus::Locked);
+    ASSERT_TRUE(state.image_to_normalized.has_value());
+
+    const FramePacket shadow = makeSheetWithInteriorShadow(8, page);
+    const auto partial = drawremake::trackQuadEdges(shadow, page, config.edge_tracking);
+    ASSERT_TRUE(partial.has_value());
+    ASSERT_EQ(partial->corroborated_sides, 3);
+
+    for (std::uint64_t sequence = 8; sequence < 13; ++sequence) {
+        state = tracker.update(makeSheetWithInteriorShadow(sequence, page));
+        EXPECT_EQ(state.status, PaperStatus::Degraded) << "shadow frame " << sequence;
+        EXPECT_FALSE(state.image_to_normalized.has_value())
+            << "a shadow boundary inside the previous page cannot become a new page edge";
+    }
+
+    state = tracker.update(makeSyntheticSheet(13, page));
+    ASSERT_EQ(state.status, PaperStatus::Locked);
+    ASSERT_TRUE(state.image_to_normalized.has_value());
+    expectCornersNear(state.corners_image, page, 4.0F);
+}
+
 TEST(PaperEdgeTrackingTest, PartialFitWithholdsCalibratedMapUntilAllSidesReturn) {
     const Quad page{{{150.0F, 100.0F}, {450.0F, 100.0F}, {450.0F, 380.0F}, {150.0F, 380.0F}}};
     PaperTrackerConfig config;
@@ -1023,6 +1075,31 @@ TEST(PaperEdgeTrackingTest, PartialFitWithholdsCalibratedMapUntilAllSidesReturn)
     ASSERT_EQ(state.status, PaperStatus::Locked);
     ASSERT_TRUE(state.image_to_normalized.has_value());
     EXPECT_NEAR(state.corners_image[0].y, moved[0].y, 2.0F);
+}
+
+TEST(PaperEdgeTrackingTest, CalibratedPartialFitsAdvanceSearchSeedWithoutPublishingMap) {
+    const Quad page{{{150.0F, 100.0F}, {450.0F, 100.0F}, {450.0F, 380.0F}, {150.0F, 380.0F}}};
+    PaperTrackerConfig config;
+    config.calibrated_corners_normalized = Quad{{{150.0F / 639.0F, 100.0F / 479.0F},
+                                                 {450.0F / 639.0F, 100.0F / 479.0F},
+                                                 {450.0F / 639.0F, 380.0F / 479.0F},
+                                                 {150.0F / 639.0F, 380.0F / 479.0F}}};
+    PaperTracker tracker(config);
+    ASSERT_EQ(tracker.update(makeSyntheticSheet(0, page)).status, PaperStatus::Locked);
+
+    PaperState state;
+    for (std::uint64_t sequence = 1; sequence <= 10; ++sequence) {
+        const Quad moved = shifted(page, 6.0F * static_cast<float>(sequence), 0.0F);
+        state = tracker.update(makeSheetWithUnobservableTopEdge(sequence, moved));
+        EXPECT_EQ(state.status, PaperStatus::Degraded) << "hidden-edge frame " << sequence;
+        EXPECT_FALSE(state.image_to_normalized.has_value()) << "hidden-edge frame " << sequence;
+    }
+
+    const Quad moved = shifted(page, 60.0F, 0.0F);
+    state = tracker.update(makeSyntheticSheet(11, moved));
+    ASSERT_EQ(state.status, PaperStatus::Locked);
+    ASSERT_TRUE(state.image_to_normalized.has_value());
+    expectCornersNear(state.corners_image, moved, 5.0F);
 }
 
 // --- one side pushed out of the close window must still be re-measured -----------------------
