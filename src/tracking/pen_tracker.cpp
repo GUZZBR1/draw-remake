@@ -522,6 +522,14 @@ reacquisition_rejected:
     observation.tip_visible = false;
     observation.confidence = 0.0F;
     observation.template_match_score = match.valid ? match.score : 0.0F;
+    // A lost automatic track must not keep vetoing detections against a position from before the
+    // occlusion. The next frame starts a fresh full-paper acquisition. Assisted tracking keeps its
+    // operator-provided anchor so a transient detector miss cannot silently relocate it.
+    if (config_.automatic_acquisition && !config_.assisted_tip_normalized.has_value()) {
+        initialized_ = false;
+        velocity_px_per_second_ = {};
+        coast_frames_ = 0;
+    }
     return observation;
 }
 

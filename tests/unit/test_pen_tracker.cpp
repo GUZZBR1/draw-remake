@@ -325,6 +325,50 @@ TEST(PenTrackerTest, ReacquisitionRadiusUsesElapsedTimeAtThirtyFps) {
         << "the frame count controls scan cadence, while elapsed media time sets the jump radius";
 }
 
+TEST(PenTrackerTest, AutomaticAcquisitionDropsTheOldAnchorAfterCoastExpires) {
+    PenTrackerConfig config;
+    config.assisted_tip_normalized.reset();
+    config.automatic_acquisition = true;
+    config.max_coast_frames = 4;
+    config.reacquisition_scan_interval_frames = 1;
+    config.velocity_smoothing = 1.0F;
+    PenTracker tracker(config);
+    const auto paper = controlledPaperState();
+    constexpr drawremake::TimestampNs frame_period_ns = 33'333'333;
+
+    for (std::uint64_t sequence = 0; sequence < 4; ++sequence) {
+        const auto observation = tracker.update(
+            makeControlledPenFrameAt(sequence, static_cast<drawremake::TimestampNs>(sequence) * frame_period_ns,
+                                     Point2f{160.0F, 240.0F}),
+            paper);
+        ASSERT_TRUE(observation.tip_visible) << "stationary seed frame " << sequence;
+    }
+
+    // The same pen reappears 70 px from the old anchor. It is beyond the short temporal gate and
+    // remains visible; once the bounded coast expires, global acquisition must be allowed again.
+    drawremake::PenObservation lost;
+    for (std::uint64_t sequence = 4; sequence <= 8; ++sequence) {
+        const auto observation = tracker.update(
+            makeControlledPenFrameAt(sequence, static_cast<drawremake::TimestampNs>(sequence) * frame_period_ns,
+                                     Point2f{230.0F, 240.0F}),
+            paper);
+        if (sequence <= 7) {
+            EXPECT_EQ(observation.status, PenTrackingState::Coasting) << "coast frame " << sequence;
+            EXPECT_FALSE(observation.tip_visible) << "coast frame " << sequence;
+        } else {
+            lost = observation;
+        }
+    }
+    ASSERT_EQ(lost.status, PenTrackingState::Lost);
+    EXPECT_FALSE(lost.tip_visible);
+
+    const auto reacquired = tracker.update(
+        makeControlledPenFrameAt(9, 9 * frame_period_ns, Point2f{230.0F, 240.0F}), paper);
+    EXPECT_EQ(reacquired.status, PenTrackingState::Acquiring);
+    EXPECT_TRUE(reacquired.tip_visible)
+        << "the automatic tracker must reacquire a visible pen without the stale pre-occlusion anchor";
+}
+
 TEST(PenTrackerTest, ReacquiresAfterTemporaryOcclusion) {
     SyntheticSceneSpec spec;
     spec.frame_count = 12;
