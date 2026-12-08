@@ -45,8 +45,8 @@ def main():
     assert report['stages']['paper']['count'] == 30
     assert report['stages']['capture']['count'] == 30
     assert report['stages']['paper']['p95_ns'] > 0
-    # 30 frames at the default 60 FPS synthetic rate = ~0.5 s of media.
-    assert 25.0 <= report['effective_fps'] <= 65.0, report
+    # The 30 frames span 29 intervals, so their first-to-last timestamp rate is 60 FPS.
+    assert abs(report['effective_fps'] - 60.0) < 0.2, report
     assert report['rss_bytes'] is not None and report['rss_bytes'] > 0
     assert report['rss_start_bytes'] is not None
     assert report['contact_evidence'] == 'none'

@@ -226,9 +226,10 @@ int main(int argc, char** argv) {
         const auto summary = runReplay(*source, tracker, telemetry, writer, options, modules);
         const auto final_rss = drawremake::residentSetSizeBytes();
 
+        const std::uint64_t media_intervals = summary.frames_read > 0 ? summary.frames_read - 1 : 0;
         const double effective_fps_value =
-            summary.media_duration_ns > 0
-                ? static_cast<double>(summary.frames_read) * 1.0e9 / static_cast<double>(summary.media_duration_ns)
+            media_intervals > 0 && summary.media_duration_ns > 0
+                ? static_cast<double>(media_intervals) * 1.0e9 / static_cast<double>(summary.media_duration_ns)
                 : 0.0;
         // Frames the source handed over that failed validation. Real queue drops need the bounded
         // capture queue described in AGENTS.md section 4, which does not exist yet: reporting this

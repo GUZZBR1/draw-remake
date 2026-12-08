@@ -1230,7 +1230,7 @@ PaperState PaperTracker::updateCalibrated(const FramePacket& frame) {
     }
 
     const auto fit = trackQuadEdges(frame, previous_corners_, config_.edge_tracking);
-    if (fit.has_value()) {
+    if (fit.has_value() && fit->corroborated_sides == 4) {
         // Edge lines are unlabelled, so an intersection can come back reordered. Re-anchor every
         // refined quad to the calibrated orientation instead of trusting the tracker's order.
         const Quad refined = orderQuadCorners(fit->corners, &previous_corners_);
@@ -1308,6 +1308,7 @@ PaperState PaperTracker::update(const FramePacket& frame) {
     const bool high_confidence = already_locked && has_last_detection_confidence_ &&
                                  last_detection_confidence_ >= 0.90F && missed_frames_ == 0 &&
                                  previous_homography_.has_value();
+    bool edge_follow_requires_detection = false;
     if (high_confidence && !periodic_due) {
         // Republishing the previous quad verbatim used to mean the published corners froze for
         // the whole detection interval: measured drift reached half the sheet (~212 px on a
@@ -1325,7 +1326,7 @@ PaperState PaperTracker::update(const FramePacket& frame) {
         // out of this branch is therefore deliberate.
         if (previous_homography_.has_value()) {
             const auto followed = trackQuadEdges(frame, previous_corners_, config_.edge_tracking);
-            if (followed.has_value()) {
+            if (followed.has_value() && followed->corroborated_sides == 4) {
                 const Quad refined = orderQuadCorners(followed->corners, &previous_corners_);
                 auto homography = Homography::fromPointCorrespondences(refined, normalizedPaperCorners());
                 if (homography.has_value()) {
@@ -1339,11 +1340,15 @@ PaperState PaperTracker::update(const FramePacket& frame) {
                     return state;
                 }
             }
+            // A partial fit retains the old line for the unsupported side. Do not publish that
+            // mixed geometry or coast it as Locked; run full contour detection and let its crop
+            // validation either measure a new quad or mark the current map degraded.
+            edge_follow_requires_detection = true;
         }
         const bool stroke_in_progress =
             pen_tip_normalized_.has_value() && pen_tip_normalized_->x >= -0.1F && pen_tip_normalized_->x <= 1.1F &&
             pen_tip_normalized_->y >= -0.1F && pen_tip_normalized_->y <= 1.1F;
-        if (!stroke_in_progress) {
+        if (!stroke_in_progress && !edge_follow_requires_detection) {
             state.status = PaperStatus::Locked;
             state.corners_image = previous_corners_;
             state.image_to_normalized = previous_homography_;
@@ -1368,7 +1373,7 @@ PaperState PaperTracker::update(const FramePacket& frame) {
     frames_since_detection_ = 0;
     if (detection.area_fraction > 0.0) {
         Quad corners = detection.corners;
-        if (has_previous_corners_ &&
+        if (!edge_follow_requires_detection && has_previous_corners_ &&
             meanCornerDistance(corners, previous_corners_) <= config_.max_smoothing_jump_px) {
             const float alpha = std::clamp(config_.temporal_smoothing_alpha, 0.0F, 1.0F);
             for (std::size_t i = 0; i < corners.size(); ++i) {

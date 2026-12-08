@@ -99,4 +99,12 @@ TEST(ProcessStatsTest, ReportsResidentMemoryWhereThePlatformSupportsIt) {
     }
 }
 
+TEST(ProcessStatsTest, ConvertsResidentPagesUsingTheReportedSystemPageSize) {
+    EXPECT_EQ(drawremake::process_stats_detail::residentBytesFromPageCount(7, 16'384), 114'688U);
+    EXPECT_FALSE(drawremake::process_stats_detail::residentBytesFromPageCount(7, 0).has_value());
+    EXPECT_FALSE(drawremake::process_stats_detail::residentBytesFromPageCount(
+                     std::numeric_limits<std::size_t>::max(), 2)
+                     .has_value());
+}
+
 }  // namespace

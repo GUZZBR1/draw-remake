@@ -261,6 +261,23 @@ FramePacket makeSyntheticSheet(std::uint64_t sequence, const Quad& corners_px) {
                                    height, PixelFormat::Gray8, std::move(pixels));
 }
 
+FramePacket makeSheetWithUnobservableTopEdge(std::uint64_t sequence, const Quad& corners_px) {
+    constexpr int width = 640;
+    constexpr int height = 480;
+    constexpr int stride = width;
+    const FramePacket sheet = makeSyntheticSheet(sequence, corners_px);
+    std::vector<std::byte> pixels(sheet.data(), sheet.data() + static_cast<std::ptrdiff_t>(stride) * height);
+    // A bright surface joins the sheet across its top edge and reaches the camera border. The
+    // actual top transition is hidden, while the left, right and bottom transitions remain visible.
+    for (int y = 0; y < 128; ++y) {
+        for (int x = 140; x <= 460; ++x) {
+            pixels[static_cast<std::size_t>(y * width + x)] = std::byte{232};
+        }
+    }
+    return FramePacket::fromVector(sequence, static_cast<drawremake::TimestampNs>(sequence) * 33'333'333,
+                                   width, height, PixelFormat::Gray8, std::move(pixels));
+}
+
 // Draws a sheet that carries a U-shaped dark print inset from three of its sides, optionally with a
 // soft shadow band over the top edge. The print gives high-contrast lines 40 px inside the real
 // border on left, right and bottom; with the top edge softened, the close window can only corroborate
@@ -959,6 +976,55 @@ TEST(PaperTrackerTest, FastFitBeatsSmoothedDetectionDuringASlide) {
     EXPECT_LT(fast_fit, 4.0F) << "the per-frame edge fit should track a sliding sheet closely";
 }
 
+TEST(PaperTrackerTest, PartialEdgeFitCannotKeepTheAutomaticMapLocked) {
+    PaperTrackerConfig config;
+    config.detection_interval_frames = 10000;
+    config.consecutive_detections_required = 3;
+    PaperTracker tracker(config);
+    const Quad page{{{100.0F, 60.0F}, {540.0F, 60.0F}, {540.0F, 420.0F}, {100.0F, 420.0F}}};
+
+    PaperState state;
+    for (std::uint64_t sequence = 0; sequence < 8; ++sequence) {
+        state = tracker.update(makeSyntheticSheet(sequence, page));
+    }
+    ASSERT_EQ(state.status, PaperStatus::Locked);
+    ASSERT_TRUE(state.image_to_normalized.has_value());
+    ASSERT_GE(state.confidence, 0.90F) << "exercise the every-frame high-confidence edge follower";
+
+    const Quad moved = shifted(page, 0.0F, 8.0F);
+    const FramePacket frame = makeSheetWithUnobservableTopEdge(8, moved);
+    const auto partial = drawremake::trackQuadEdges(frame, page, config.edge_tracking);
+    ASSERT_TRUE(partial.has_value());
+    ASSERT_EQ(partial->corroborated_sides, 3);
+
+    state = tracker.update(frame);
+    EXPECT_EQ(state.status, PaperStatus::Degraded)
+        << "three current edges cannot justify a locked quad with the old top edge";
+    EXPECT_FALSE(state.image_to_normalized.has_value());
+}
+
+TEST(PaperEdgeTrackingTest, PartialFitWithholdsCalibratedMapUntilAllSidesReturn) {
+    const Quad page{{{150.0F, 100.0F}, {450.0F, 100.0F}, {450.0F, 380.0F}, {150.0F, 380.0F}}};
+    PaperTrackerConfig config;
+    config.calibrated_corners_normalized = Quad{{{150.0F / 639.0F, 100.0F / 479.0F},
+                                                 {450.0F / 639.0F, 100.0F / 479.0F},
+                                                 {450.0F / 639.0F, 380.0F / 479.0F},
+                                                 {150.0F / 639.0F, 380.0F / 479.0F}}};
+    PaperTracker tracker(config);
+    ASSERT_EQ(tracker.update(makeSyntheticSheet(0, page)).status, PaperStatus::Locked);
+
+    const Quad moved = shifted(page, 0.0F, 8.0F);
+    auto state = tracker.update(makeSheetWithUnobservableTopEdge(1, moved));
+    EXPECT_EQ(state.status, PaperStatus::Degraded);
+    EXPECT_FALSE(state.image_to_normalized.has_value())
+        << "the calibrated map must not combine three measured sides with one stale side";
+
+    state = tracker.update(makeSyntheticSheet(2, moved));
+    ASSERT_EQ(state.status, PaperStatus::Locked);
+    ASSERT_TRUE(state.image_to_normalized.has_value());
+    EXPECT_NEAR(state.corners_image[0].y, moved[0].y, 2.0F);
+}
+
 // --- one side pushed out of the close window must still be re-measured -----------------------
 
 TEST(PaperTrackerTest, CalibratedModeRefindsASideBeyondTheCloseWindow) {
@@ -1239,12 +1305,13 @@ TEST(PaperTrackerTest, QuadReturnsToTheRealBorderAfterAnOcclusionLifts) {
     }
 
     // The top edge is covered by a soft shadow; the U print corroborates the other three sides.
+    // Since those three sides cannot prove that the sheet did not move under the shadow, the
+    // tracker must withhold the stroke map until the fourth physical edge is visible again.
     for (int index = 0; index < 8; ++index) {
         const auto state = tracker.update(makeSyntheticSheetWithPrint(sequence++, base, true, true));
-        ASSERT_TRUE(state.image_to_normalized.has_value()) << "frame " << index;
-        // While occluded the top may drift a little, but it must not collapse onto the print.
-        EXPECT_NEAR(state.corners_image[0].y, base[0].y, 15.0F)
-            << "frame " << index << ": the top edge was dragged onto the printed line";
+        EXPECT_EQ(state.status, PaperStatus::Degraded) << "frame " << index;
+        EXPECT_FALSE(state.image_to_normalized.has_value())
+            << "a partial measurement cannot address strokes through an unobserved side";
     }
 
     // The occlusion lifts. Every side must return to the real border, not stay on the print.
