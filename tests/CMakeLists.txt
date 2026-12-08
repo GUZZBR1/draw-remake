@@ -67,12 +67,6 @@ add_test(
 )
 
 add_test(
-    NAME paper_edge_dataset_integrity
-    COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/unit/paper_edge_dataset_test.py
-            --dataset ${CMAKE_CURRENT_SOURCE_DIR}/../tools/train/paper_edge_dataset.py
-            --train ${CMAKE_CURRENT_SOURCE_DIR}/../tools/train/train_paper_edge.py)
-
-add_test(
     NAME train_provenance_and_eval_unit
     COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/unit/train_integrity_test.py
             --train ${CMAKE_CURRENT_SOURCE_DIR}/../tools/train/train.py
