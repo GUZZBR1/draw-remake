@@ -90,6 +90,7 @@ private:
     TimestampNs last_timestamp_ns_ = 0;
     int coast_frames_ = 0;
     int acquisition_settling_frames_ = 0;
+    bool requires_identity_check_ = false;
     OneEuroPointFilter output_filter_;
     SimplePenDetector detector_;
     std::optional<Point2f> axis_image_;

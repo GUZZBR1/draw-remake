@@ -10,6 +10,9 @@
 namespace drawremake {
 namespace {
 
+constexpr int kReacquisitionIdentitySearchRadiusPx = 6;
+constexpr float kMinimumReacquisitionIdentityScore = 0.92F;
+
 bool extractTemplate(const cv::Mat& gray,
                      const Point2f& center,
                      const int radius,
@@ -329,6 +332,9 @@ PenObservation PenTracker::update(const FramePacket& frame, const PaperState& pa
     observation.sequence = frame.sequence;
     observation.timestamp_ns = frame.timestamp_ns;
     if (!frame.isValid()) {
+        if (initialized_ && config_.automatic_acquisition && !config_.assisted_tip_normalized.has_value()) {
+            requires_identity_check_ = true;
+        }
         initialized_ = false;
         return observation;
     }
@@ -366,6 +372,25 @@ PenObservation PenTracker::update(const FramePacket& frame, const PaperState& pa
             return observation;
         }
 
+        if (automatically_acquired && requires_identity_check_ && initial_tip.has_value()) {
+            // Once a long coast expires, a global shape detector can find a printed line that
+            // resembles a pen. Preserve the last pen appearance as an identity cue and only let a
+            // new candidate replace it when the old template still matches near the detected tip.
+            const MatchResult identity_match =
+                matchTemplateInRoi(gray, template_pixels_, template_width_, template_height_, *initial_tip,
+                                   kReacquisitionIdentitySearchRadiusPx);
+            const float axis_consistency = detected_axis.has_value() && axis_image_.has_value()
+                                               ? detected_axis->x * axis_image_->x + detected_axis->y * axis_image_->y
+                                               : 1.0F;
+            if (!identity_match.valid || identity_match.score < kMinimumReacquisitionIdentityScore ||
+                axis_consistency < 0.25F) {
+                observation.status = PenTrackingState::Lost;
+                observation.tip_visible = false;
+                observation.confidence = 0.0F;
+                return observation;
+            }
+        }
+
         if (!initial_tip.has_value() ||
             !extractTemplate(gray, *initial_tip, config_.template_radius, config_.min_template_stddev, template_pixels_,
                              template_width_, template_height_)) {
@@ -374,6 +399,7 @@ PenObservation PenTracker::update(const FramePacket& frame, const PaperState& pa
         }
 
         initialized_ = true;
+        requires_identity_check_ = false;
         coast_frames_ = 0;
         acquisition_settling_frames_ = 2;
         last_tip_image_ = *initial_tip;
@@ -529,6 +555,7 @@ reacquisition_rejected:
         initialized_ = false;
         velocity_px_per_second_ = {};
         coast_frames_ = 0;
+        requires_identity_check_ = true;
     }
     return observation;
 }

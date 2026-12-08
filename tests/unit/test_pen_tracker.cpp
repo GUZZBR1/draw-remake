@@ -233,6 +233,18 @@ FramePacket makeControlledPenFrameAt(std::uint64_t sequence,
     return drawremake::capture_detail::framePacketFromMat(sequence, timestamp, image);
 }
 
+FramePacket makePrintedLineFrameAt(std::uint64_t sequence, const drawremake::TimestampNs timestamp) {
+    constexpr int width = 640;
+    constexpr int height = 480;
+    cv::Mat image(height, width, CV_8UC3, cv::Scalar(52, 56, 61));
+    cv::rectangle(image, cv::Rect(80, 60, 480, 360), cv::Scalar(238, 241, 244), cv::FILLED);
+    // A 49x5 printed rule with a compatible orientation. It passes the shape detector, but it has
+    // no tip mark or colored inner stroke from the previously acquired pen.
+    cv::line(image, cv::Point2f(418.0F, 199.0F), cv::Point2f(390.0F, 240.0F),
+             cv::Scalar(118, 42, 28), 5, cv::LINE_AA);
+    return drawremake::capture_detail::framePacketFromMat(sequence, timestamp, image);
+}
+
 FramePacket makeControlledPenFrame(std::uint64_t sequence, const std::optional<Point2f>& tip) {
     const auto timestamp = static_cast<drawremake::TimestampNs>((sequence * 1'000'000'000ULL) / 60ULL);
     return makeControlledPenFrameAt(sequence, timestamp, tip);
@@ -367,6 +379,50 @@ TEST(PenTrackerTest, AutomaticAcquisitionDropsTheOldAnchorAfterCoastExpires) {
     EXPECT_EQ(reacquired.status, PenTrackingState::Acquiring);
     EXPECT_TRUE(reacquired.tip_visible)
         << "the automatic tracker must reacquire a visible pen without the stale pre-occlusion anchor";
+}
+
+TEST(PenTrackerTest, PrintedLineCannotBecomeTheNewPenAfterCoastExpires) {
+    PenTrackerConfig config;
+    config.assisted_tip_normalized.reset();
+    config.automatic_acquisition = true;
+    config.max_coast_frames = 4;
+    config.reacquisition_scan_interval_frames = 1;
+    PenTracker tracker(config);
+    const auto paper = controlledPaperState();
+    constexpr drawremake::TimestampNs frame_period_ns = 33'333'333;
+
+    for (std::uint64_t sequence = 0; sequence < 3; ++sequence) {
+        const auto observation = tracker.update(
+            makeControlledPenFrameAt(sequence, static_cast<drawremake::TimestampNs>(sequence) * frame_period_ns,
+                                     Point2f{240.0F, 240.0F}),
+            paper);
+        ASSERT_TRUE(observation.tip_visible) << "initial pen frame " << sequence;
+    }
+
+    drawremake::PenObservation lost;
+    for (std::uint64_t sequence = 3; sequence < 8; ++sequence) {
+        const auto observation = tracker.update(
+            makePrintedLineFrameAt(sequence, static_cast<drawremake::TimestampNs>(sequence) * frame_period_ns), paper);
+        if (sequence < 7) {
+            EXPECT_EQ(observation.status, PenTrackingState::Coasting) << "coast frame " << sequence;
+            EXPECT_FALSE(observation.tip_visible) << "coast frame " << sequence;
+        } else {
+            lost = observation;
+        }
+    }
+    ASSERT_EQ(lost.status, PenTrackingState::Lost);
+    EXPECT_FALSE(lost.tip_visible);
+
+    drawremake::SimplePenDetector detector;
+    const auto printed_frame = makePrintedLineFrameAt(8, 8 * frame_period_ns);
+    ASSERT_TRUE(detector.detect(printed_frame, paper).has_value())
+        << "the regression must exercise a line that passes the global shape detector";
+    for (std::uint64_t sequence = 8; sequence < 12; ++sequence) {
+        const auto observation = tracker.update(
+            makePrintedLineFrameAt(sequence, static_cast<drawremake::TimestampNs>(sequence) * frame_period_ns), paper);
+        EXPECT_EQ(observation.status, PenTrackingState::Lost) << "printed-line frame " << sequence;
+        EXPECT_FALSE(observation.tip_visible) << "a new template must not be learned from the printed line";
+    }
 }
 
 TEST(PenTrackerTest, ReacquiresAfterTemporaryOcclusion) {
