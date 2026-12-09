@@ -227,4 +227,48 @@ TEST(ReplayPipelineTest, HonorsFrameLimit) {
     EXPECT_EQ(countLines(output.str()), 4U);
 }
 
+TEST(ReplayPipelineTest, EmitsStrokeCommitWithCropWhenInkStops) {
+    SyntheticSceneSpec spec;
+    spec.frame_count = 8;
+    spec.pen_enabled = true;
+    spec.pen_contact_enabled = true;
+    spec.shadow_enabled = true;
+    spec.ink_enabled = true;
+    SyntheticFrameSource source(spec);
+    PaperTracker paper_tracker;
+    PenTrackerConfig pen_config;
+    pen_config.assisted_tip_normalized = spec.pen_start_normalized;
+    PenTracker pen_tracker(pen_config);
+    StubContactEvidence evidence(0.9F);
+    drawremake::ContactClassifier contact_classifier;
+    drawremake::InkEngine ink;
+    drawremake::StrokeCommitConfig commit_config;
+    commit_config.settle_duration_ns = 0;
+    commit_config.min_points = 1;
+    // Synthetic pen rests inside the stroke bbox, so the pen guard would hold the commit forever. A negative
+    // margin makes the guard unsatisfiable: this test checks the commit/JSONL path, not the guard (see test_ink_engine).
+    commit_config.pen_guard_margin = -1.0F;
+    drawremake::StrokeCommitTrigger commit_trigger(commit_config);
+    Telemetry telemetry;
+    std::ostringstream output;
+    JsonlWriter writer(output);
+
+    ReplayOptions options;
+    ReplayModules modules;
+    modules.pen = &pen_tracker;
+    modules.contact_evidence = &evidence;
+    modules.contact_classifier = &contact_classifier;
+    modules.ink = &ink;
+    modules.commit_trigger = &commit_trigger;
+    modules.commit_crop = [](const drawremake::StrokeCommitEvent&, const drawremake::ReplayFrameSnapshot&) {
+        return std::string("crop.png");
+    };
+    const auto summary = runReplay(source, paper_tracker, telemetry, writer, options, modules);
+
+    EXPECT_GT(summary.ink_points_committed, 0U);
+    EXPECT_GT(summary.stroke_commits, 0U);
+    EXPECT_NE(output.str().find("\"type\":\"stroke_commit\""), std::string::npos);
+    EXPECT_NE(output.str().find("\"crop\":\"crop.png\""), std::string::npos);
+}
+
 }  // namespace
